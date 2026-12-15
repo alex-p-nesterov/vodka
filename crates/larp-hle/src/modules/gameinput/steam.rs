@@ -306,7 +306,10 @@ impl Processor {
 
         // Sensor axes: SDL Triton maps yaw to Y and pitch to X. Convert the
         // integrated angle to the same relative-count units as the right pad.
-        let mut yaw = deadzone(input.gyro[1], settings.gyro_deadzone);
+        // Triton's positive yaw currently moves the camera in the opposite
+        // direction from the right-pad convention. Correct the hardware axis
+        // here; the user inversion option remains an additional toggle.
+        let mut yaw = -deadzone(input.gyro[1], settings.gyro_deadzone);
         let mut pitch = deadzone(input.gyro[0], settings.gyro_deadzone);
         if settings.gyro_invert_x {
             yaw = -yaw;
@@ -509,6 +512,36 @@ mod tests {
         assert_eq!(moved.mouse_delta[0], 140);
         let lifted = processor.update(Input::default(), PadState::default(), s);
         assert_eq!(lifted.mouse_delta, [0, 0]);
+    }
+
+    #[test]
+    fn gyro_horizontal_axis_matches_right_pad_direction_and_can_be_inverted() {
+        let mut processor = Processor::default();
+        let mut s = settings();
+        s.gyro_on_right_pad = false;
+        s.gyro_on_right_stick = true;
+        let mut input = Input {
+            right_stick_touch: true,
+            gyro: [0.0, 1.0, 0.0],
+            gyro_valid: true,
+            gyro_timestamp_ns: 1_000_000,
+            ..Default::default()
+        };
+        // First fresh sample establishes the timestamp baseline.
+        assert_eq!(processor.update(input, PadState::default(), s).mouse_delta, [0, 0]);
+        input.gyro_timestamp_ns = 5_000_000;
+        let normal = processor.update(input, PadState::default(), s).mouse_delta;
+        assert!(normal[0] < 0, "positive Triton yaw must move opposite to the previous inverted mapping");
+
+        let mut inverted = Processor::default();
+        s.gyro_invert_x = true;
+        input.gyro_timestamp_ns = 1_000_000;
+        inverted.update(input, PadState::default(), s);
+        input.gyro_timestamp_ns = 5_000_000;
+        let reversed = inverted.update(input, PadState::default(), s).mouse_delta;
+        assert!(reversed[0] > 0);
+        assert_eq!(normal[1], 0);
+        assert_eq!(reversed[1], 0);
     }
 
     #[test]
