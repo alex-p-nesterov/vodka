@@ -96,7 +96,7 @@ The four paddles have independent assignments: left upper, left lower, right upp
 
 ## Trackpad haptics
 
-**Status: not working reliably on the current implementation. Treat Steam Controller trackpad haptics as unsupported.** The input mapper can produce haptic events and the code contains an output transport attempt, but the current path does not result in reliable physical feedback on the controller. Do not interpret the configured strengths or the presence of HID write code as proof that the device is vibrating.
+**Status: not working. Trackpad haptics are unsupported in the current implementation.** The mapper generates semantic haptic events and contains an experimental HID output attempt, but the controller does not produce physical feedback through this path. The event policy and HID report description below document intended behavior and an unverified transport experiment only; they are not evidence that the controller vibrates.
 
 ### Event-generation model
 
@@ -187,7 +187,9 @@ Until these checks pass, the event-generation policy is implemented, but **physi
 - Unit tests cover the eight D-pad sectors, click gating, direction changes and hysteresis, hybrid/absolute stick maths, dead zone and diagonal normalization, right-pad relative deltas, gyro gate/repeat-timestamp behaviour, paddle mappings and independent left-pad disable.
 - Additional mapper tests cover haptic event selection for D-pad click/sector transitions, analog and camera sliding, touch-only silence, click feedback in analog mode, cooldown behavior, and global/per-pad disable flags. These tests exercise event generation only, not the physical HID transport.
 - Run `cargo test -p larp-hle` and the launcher's existing checks before packaging.
-- Physical acceptance is still required: USB Puck discovery, hot-plug/reconnect, all four paddles, gyro axes/signs, touchpad click mapping, camera capture/focus transitions, and regression tests with XInput and DualSense.
+- Non-haptic input behavior has been tested on the USB/Puck setup and is working: device discovery and reconnect, touchpad coordinates and click mapping, right-stick capacitive touch, all four paddles, gyro axes/signs/timing, right-pad and gyro camera input, and capture/focus transitions. These are not outstanding hardware-acceptance items.
+- The existing XInput and DualSense backends remain unchanged; their regression coverage is separate from the Steam Controller input validation.
+- Trackpad haptics do not work and remain unsupported. Mapper tests validate semantic event generation and rate limiting only; they do not validate device-side output.
 - Trackpad haptics are a known non-working/unsupported area. Mapper tests validate event generation and rate limiting only; they do not validate device-side output. Do not count those unit tests as hardware haptic acceptance.
 
 No in-game settings menu or F10 hotkey is added. All new configuration is stored in the existing launcher configuration and takes effect on the next launch.
