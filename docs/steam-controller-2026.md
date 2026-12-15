@@ -12,6 +12,60 @@ This is an experimental Windows-first input path for Valve's 2026 Steam Controll
 
 Bluetooth and Linux are not claimed as supported by this implementation. The first acceptance target is the USB Puck on Windows x64.
 
+## Implementation architecture
+
+The Steam Controller mapper is a translation layer, not a replacement gamepad backend.
+
+The data path is:
+
+1. VODKA loads the configured `SDL3.dll` at runtime.
+2. SDL enumerates and opens the controller. VODKA identifies the Steam Controller by its Valve VID/PID.
+3. The existing SDL polling thread samples ordinary gamepad buttons and axes, both touchpads, and (when enabled) timestamped gyro events.
+4. `modules/gameinput/steam.rs` converts those samples into VODKA's existing `PadState`, relative camera deltas, and semantic haptic events.
+5. The normal game-input path receives the virtual pad state. Camera deltas are added to the existing relative-look accumulator; they are not sent as operating-system cursor movement.
+6. Haptic events are passed to a separate, optional output path. This output path is currently not considered functional; see [Trackpad haptics](#trackpad-haptics).
+
+SDL calls are owned by one polling thread. The thread initializes the gamepad subsystem, pumps its message queue, updates the gamepads, detects connection changes, reads state, and applies pending rumble requests. The Steam mapper itself does not call SDL or access Windows handles. This keeps input translation deterministic and keeps device I/O out of launcher/UI code.
+
+The polling period is 1 ms. The SDL event queue is configured to retain gyro sensor-update events; ordinary button and touchpad state is read from the opened gamepad. Sensor events are consumed by joystick instance ID so a sample from one controller cannot be applied to another.
+
+### SDL data mapping
+
+The implementation uses SDL's public Gamepad API:
+
+- `SDL_GetGamepadTouchpadFinger` reads finger zero from touchpad index 0 (left) and index 1 (right).
+- Touchpad coordinates are normalized to the `0.0..=1.0` range. Invalid or non-finite readings are rejected.
+- The left touchpad physical click is read from SDL's Triton touchpad button mapping.
+- Rear paddles and right-stick capacitive touch are read from SDL's Triton-specific button mappings.
+- The gyro is enabled with `SDL_SetGamepadSensorEnabled` and sampled from timestamped gamepad sensor events.
+
+SDL's raw controller mapping remains in use for ordinary buttons, sticks, triggers, and non-Steam devices. Steam-specific virtual state is applied only after the hardware IDs match the supported Triton device list.
+
+### Input processing and state rules
+
+The mapper keeps only the state needed to interpret transitions: whether each pad is being touched, the previous right-pad coordinate, the left-pad virtual-stick origin, the current D-pad sector, the last gyro timestamp, and the fractional part of relative mouse counts.
+
+A touch beginning establishes a baseline. It is not treated as movement. A touch ending clears the corresponding baseline, so the next touch cannot inherit an old coordinate or produce a jump. Device disconnection destroys the per-device mapper state.
+
+The left physical stick remains available in analog touchpad mode. The virtual touchpad stick replaces it only when its vector is at least as strong as the physical stick vector; weaker touchpad input does not suppress a stronger physical-stick input.
+
+### Gyroscope integration
+
+SDL reports angular velocity in radians per second. VODKA integrates each new sample over the elapsed sensor time:
+
+`delta_angle = angular_velocity × delta_time`
+
+The integrated angle is scaled into relative camera counts and added to the right touchpad's camera delta. The mapper uses the sensor-provided timestamp, not the polling-thread tick, to calculate elapsed time.
+
+- A first sample establishes the timestamp baseline and produces no movement.
+- A repeated or older timestamp is ignored.
+- Samples separated by less than 3.5 ms are ignored.
+- A gap greater than 35 ms is treated as a discontinuity; it produces no catch-up movement.
+- The horizontal yaw contribution is sign-corrected for the Triton-to-camera convention. The launcher's horizontal inversion option applies an additional user-selected inversion. Vertical inversion is independent.
+- When all activation gates are released, gyro integration is reset. The next activation starts from a fresh timestamp baseline.
+
+These rules prevent stale samples from being integrated repeatedly and reduce camera jumps after focus changes, sensor pauses, or reconnection.
+
 ## Enable and configure
 
 Open **Settings → Controller** in the desktop launcher, enable **Steam Controller 2026**, and apply the settings by starting the game again. The option is off by default, so other controllers keep the existing path.
@@ -42,20 +96,80 @@ The four paddles have independent assignments: left upper, left lower, right upp
 
 ## Trackpad haptics
 
-Trackpad haptics are emitted as finite, pad-local events through a second SDL HIDAPI handle opened for the exact joystick path returned by `SDL_GetJoystickPathForID`. SDL keeps owning the gamepad input handle; the haptics handle is used only for the restricted Triton output report `0x82` and is closed on disconnect, write failure, and shutdown. It does not use DualSense's WASAPI transport or SDL's ordinary grip-rumble path.
+**Status: not working reliably on the current implementation. Treat Steam Controller trackpad haptics as unsupported.** The input mapper can produce haptic events and the code contains an output transport attempt, but the current path does not result in reliable physical feedback on the controller. Do not interpret the configured strengths or the presence of HID write code as proof that the device is vibrating.
 
-The implemented effects are deliberately sparse:
+### Event-generation model
 
-- **Left pad, D-pad mode:** physical click down sends a short click event at `-24 dB`; physical release sends the same event at `-30 dB`. A held-click sector transition sends one weaker tick at `-36 dB`. No event repeats while a sector stays unchanged.
-- **Left pad, analog mode:** first touch only establishes a baseline. Sliding by at least `0.006` of the normalized pad width/height sends a weak `-36 dB` tick. A physical click also sends the short press/release click events.
-- **Right pad, camera mode:** first touch only establishes a baseline. Sliding uses the same weak `-36 dB` tick.
-- Secondary ticks (sector transitions and movement) are limited to one per 80 poll updates per relevant pad (approximately 80 ms at the current 1 ms polling period). Rate-limited movement is discarded rather than queued, so a stationary finger cannot cause delayed or repeating vibration. Main physical click press/release events are never delayed by this cooldown.
+Haptics are designed as discrete events, not continuous rumble. The mapper produces a semantic event for a particular pad; it does not send arbitrary HID data from the input-processing code.
 
-Simple touch does not generate haptics. No continuous rumble is used. Input and camera operation continue if the HID output handle cannot be opened or a write fails; in that case only trackpad haptics are disabled for that connection.
+The current event policy is:
 
-Haptics default to enabled when Steam Controller support is enabled. They can be disabled globally or per pad with environment overrides: `LARP_STEAM_HAPTICS=0`, `LARP_STEAM_LEFT_HAPTICS=0`, and `LARP_STEAM_RIGHT_HAPTICS=0`. These are runtime overrides; no separate launcher controls are added in this stage.
+| Input event | Semantic output | Configured gain |
+|---|---|---:|
+| Left D-pad physical click pressed | Click | -24 dB |
+| Left D-pad physical click released | Click | -30 dB |
+| Left D-pad sector changed while clicked | Tick | -36 dB |
+| Left analog pad begins moving | Tick | -36 dB |
+| Right camera pad begins moving | Tick | -36 dB |
+| Initial touch without movement | No event | — |
+| Finger stationary | No event | — |
 
-The output command layout follows SDL's Triton `MsgHapticCommand` definition: report `0x82`, side `0x01` (left) or `0x02` (right), command `0x02` (click) or `0x01` (tick), then signed gain in dB. Physical acceptance is still required on the USB Puck: verify click down/up feel, one weak transition tick per sector change, and movement ticks on both pads at the intended strength.
+The same press/release click feedback is generated for the left pad in analog mode. A sector tick is secondary feedback; it must not replace the stronger physical-click event.
+
+For slide feedback, the first touch only records a coordinate baseline. A movement of at least `0.006` in normalized pad coordinates is required before a tick can be requested. Secondary ticks (movement and sector-change feedback) share an approximately 80 ms cooldown per pad. Movement occurring during the cooldown is discarded, not queued. A stationary finger therefore cannot generate delayed repeated events.
+
+Global and per-pad runtime flags are available:
+
+- `LARP_STEAM_HAPTICS=0` disables all Steam Controller haptics.
+- `LARP_STEAM_LEFT_HAPTICS=0` disables left-pad haptics.
+- `LARP_STEAM_RIGHT_HAPTICS=0` disables right-pad haptics.
+
+These are runtime environment overrides, not separate launcher controls. Their default values enable event generation when Steam Controller support is enabled; they do not guarantee that the hardware output works.
+
+### Intended output transport
+
+The current experimental output path uses SDL's public HIDAPI functions rather than the ordinary SDL gamepad rumble API:
+
+1. `SDL_GetJoystickPathForID` retrieves the device path associated with the SDL joystick instance.
+2. `SDL_hid_open_path` attempts to open a second HID handle for that path.
+3. `SDL_hid_write` attempts to send a narrowly constructed Triton output report.
+4. `SDL_hid_close` closes the additional handle on disconnect, write failure, or shutdown.
+
+The gamepad input handle remains owned by SDL. The additional handle is intended only for output. No DualSense WASAPI/audio-channel transport is reused, and no continuous rumble is used for the trackpad effects.
+
+The attempted command report follows SDL's Triton `MsgHapticCommand` layout:
+
+| Byte | Meaning |
+|---|---|
+| `0x82` | Output report ID: haptic command |
+| `0x01` / `0x02` | Left / right touchpad |
+| `0x01` / `0x02` | Tick / click command |
+| signed byte | Gain in dB |
+
+This documents the current implementation attempt, not a claim that the report is accepted by every supported controller/Puck interface. The exact HID collection, output-report routing, device/receiver behavior, and observable response still need to be verified on hardware. If the joystick path does not expose the output-capable collection, the backend will need to enumerate and open the correct Triton HID interface explicitly rather than assuming that the gamepad path is sufficient.
+
+### Failure handling and diagnostics
+
+Haptics are deliberately isolated from input. Failure to open or write to the output handle must not disable touchpad input, buttons, paddles, or gyro camera control. When opening the optional HID handle fails, the runtime logs:
+
+`Steam Controller trackpad haptics unavailable: SDL HIDAPI output handle could not be opened`
+
+When an output write fails, the runtime logs:
+
+`Steam Controller trackpad haptics disabled after an HID output write failed`
+
+The current implementation closes the optional handle after a write failure and stops attempting haptic output for that connection. A successful return from the HID write function only confirms that the host HID API accepted the write; it does not prove that the controller executed the effect.
+
+### Work required before haptics can be called supported
+
+- Confirm which HID interface/collection accepts Triton haptic output for each supported USB/Puck connection.
+- Verify report ID, report length, command fields, and transport on the actual device rather than relying only on the source-level structure.
+- Confirm that opening the second handle does not interfere with SDL's input handle on the target Windows driver.
+- Confirm that click, tick, side selection, and gain are actually observable on the left and right pads.
+- Test repeated movement, sector changes, quick contact/release, hot-plug, and write failures.
+- Only after physical acceptance should the implementation be described as working or exposed as a supported user-facing feature.
+
+Until these checks pass, the event-generation policy is implemented, but **physical trackpad haptics remain a known limitation and are not supported**.
 
 ## Troubleshooting
 
@@ -71,6 +185,7 @@ The output command layout follows SDL's Triton `MsgHapticCommand` definition: re
 - The Steam mapper is opt-in. Non-Steam SDL pads continue through the existing raw state path.
 - Unit tests cover the eight D-pad sectors, click gating, direction changes and hysteresis, hybrid/absolute stick maths, dead zone and diagonal normalization, right-pad relative deltas, gyro gate/repeat-timestamp behaviour, paddle mappings and independent left-pad disable.
 - Run `cargo test -p larp-hle` and the launcher's existing checks before packaging.
-- Physical acceptance is still required: USB Puck discovery, hot-plug/reconnect, all four paddles, gyro axes/signs, touchpad click mapping, camera capture/focus transitions, the new pad-local haptic effects, and regression tests with XInput and DualSense. These hardware tests have **not** been run as part of this source change.
+- Physical acceptance is still required: USB Puck discovery, hot-plug/reconnect, all four paddles, gyro axes/signs, touchpad click mapping, camera capture/focus transitions, and regression tests with XInput and DualSense.
+- Trackpad haptics are a known non-working/unsupported area. Mapper tests validate event generation and rate limiting only; they do not validate device-side output. Do not count those unit tests as hardware haptic acceptance.
 
 No in-game settings menu or F10 hotkey is added. All new configuration is stored in the existing launcher configuration and takes effect on the next launch.
