@@ -19,6 +19,12 @@ pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
 }
 
+/// Match only the first-stage USB/Puck Triton devices. Bluetooth remains
+/// intentionally excluded until its transport and button mapping are validated.
+pub(super) fn is_device(vendor: u16, product: u16) -> bool {
+    vendor == 0x28DE && matches!(product, 0x1302 | 0x1304 | 0x1305)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LeftMode {
     Dpad,
