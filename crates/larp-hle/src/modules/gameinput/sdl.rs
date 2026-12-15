@@ -308,11 +308,16 @@ impl Api {
 
     /// Triton report 0x82 is a finite pad-local haptic command. We expose
     /// only the discrete tick command here, not arbitrary HID report writes.
-    fn write_trackpad_haptic(&self, handle: HidDevice, side: u8, gain_db: i8) -> bool {
+    fn write_trackpad_haptic(
+        &self,
+        handle: HidDevice,
+        side: u8,
+        effect: super::steam::HapticEffect,
+    ) -> bool {
         let Some(hid) = self.hid else {
             return false;
         };
-        let report = [0x82, side, 0x01, gain_db as u8];
+        let report = [0x82, side, effect.command, effect.gain_db as u8];
         // SAFETY: an open HIDAPI handle and the fixed four-byte Triton report.
         unsafe { (hid.write)(handle, report.as_ptr(), report.len()) } == report.len() as c_int
     }
@@ -857,14 +862,14 @@ impl Thread<'_> {
                 }
                 if let (Some(handle), Some(_)) = (pad.haptics, self.api.hid) {
                     let mut failed = false;
-                    for (side, gain) in [
-                        (0x01, output.haptics.left_gain_db),
-                        (0x02, output.haptics.right_gain_db),
+                    for (side, effect) in [
+                        (0x01, output.haptics.left),
+                        (0x02, output.haptics.right),
                     ] {
-                        let Some(gain_db) = gain else {
+                        let Some(effect) = effect else {
                             continue;
                         };
-                        if !self.api.write_trackpad_haptic(handle, side, gain_db) {
+                        if !self.api.write_trackpad_haptic(handle, side, effect) {
                             failed = true;
                             break;
                         }
