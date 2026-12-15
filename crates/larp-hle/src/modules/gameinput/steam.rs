@@ -14,6 +14,11 @@ const GYRO_MIN_SAMPLE: Duration = Duration::from_micros(3_500);
 const GYRO_MAX_GAP: Duration = Duration::from_millis(35);
 const TRACKPAD_MAX_STEP: f32 = 0.25;
 const DIRECTION_HYSTERESIS: f32 = 0.08;
+const HAPTIC_CLICK_GAIN_DB: i8 = -24;
+const HAPTIC_RELEASE_GAIN_DB: i8 = -30;
+const HAPTIC_SUBTLE_GAIN_DB: i8 = -36;
+const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
+const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
 
 pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
@@ -73,6 +78,9 @@ pub(super) struct Settings {
     left_deadzone: f32,
     right_enabled: bool,
     right_sensitivity: f32,
+    haptics_enabled: bool,
+    left_haptics_enabled: bool,
+    right_haptics_enabled: bool,
     gyro_enabled: bool,
     gyro_sensitivity: f32,
     gyro_deadzone: f32,
@@ -100,6 +108,9 @@ impl Settings {
             left_deadzone: env_float("LARP_STEAM_LEFT_DEADZONE", 0.10, 0.0, 0.5),
             right_enabled: env_bool("LARP_STEAM_RIGHT_ENABLED", true),
             right_sensitivity: env_float("LARP_STEAM_RIGHT_SENSITIVITY", 1400.0, 100.0, 6000.0),
+            haptics_enabled: env_bool("LARP_STEAM_HAPTICS", true),
+            left_haptics_enabled: env_bool("LARP_STEAM_LEFT_HAPTICS", true),
+            right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
             gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 1.0, 0.05, 5.0),
             gyro_deadzone: env_float("LARP_STEAM_GYRO_DEADZONE", 0.025, 0.0, 0.5),
@@ -118,6 +129,11 @@ impl Settings {
 
     pub fn gyro_enabled(&self) -> bool {
         self.enabled && self.gyro_enabled
+    }
+
+    pub fn haptics_enabled(&self) -> bool {
+        self.enabled && self.haptics_enabled
+            && (self.left_haptics_enabled || self.right_haptics_enabled)
     }
 }
 
@@ -162,10 +178,64 @@ pub(super) struct Input {
     pub paddles: [bool; 4],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Haptics {
+    /// Finite tick gain for the left touchpad; None means no event.
+    pub left_gain_db: Option<i8>,
+    /// Finite tick gain for the right touchpad; None means no event.
+    pub right_gain_db: Option<i8>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Output {
     pub pad: PadState,
     pub mouse_delta: [i32; 2],
+    pub haptics: Haptics,
+}
+
+#[derive(Default)]
+struct SlideFeedback {
+    touching: bool,
+    anchor: [f32; 2],
+    last_tick: Option<u64>,
+}
+
+impl SlideFeedback {
+    /// Emit sparse movement texture only after a real displacement. Initial
+    /// contact is a baseline, never a haptic event. Rate-limited opportunities
+    /// are discarded rather than queued for a later burst.
+    fn update(&mut self, touch: Touch, tick: u64) -> bool {
+        if !touch.down || !touch.x.is_finite() || !touch.y.is_finite() {
+            self.touching = false;
+            return false;
+        }
+        let position = [touch.x, touch.y];
+        if !self.touching {
+            self.touching = true;
+            self.anchor = position;
+            return false;
+        }
+
+        let dx = position[0] - self.anchor[0];
+        let dy = position[1] - self.anchor[1];
+        if dx * dx + dy * dy < SLIDE_HAPTIC_DISTANCE * SLIDE_HAPTIC_DISTANCE {
+            return false;
+        }
+
+        // Consume this movement even when rate-limited: this prevents a
+        // stationary finger from receiving a delayed pulse after the cooldown.
+        self.anchor = position;
+        if self.last_tick.is_some_and(|last| tick.saturating_sub(last) < SLIDE_HAPTIC_INTERVAL_TICKS) {
+            return false;
+        }
+        self.last_tick = Some(tick);
+        true
+    }
+
+    fn reset(&mut self) {
+        self.touching = false;
+        self.anchor = [0.0; 2];
+    }
 }
 
 #[derive(Default)]
@@ -173,16 +243,21 @@ pub(super) struct Processor {
     left_touching: bool,
     left_origin: [f32; 2],
     left_direction: Option<u8>,
+    left_clicking: bool,
+    left_slide: SlideFeedback,
     right_touching: bool,
     right_previous: [f32; 2],
+    right_slide: SlideFeedback,
+    tick: u64,
     mouse_fraction: [f32; 2],
     last_gyro_sample_ns: Option<u64>,
 }
 
 impl Processor {
     pub fn update(&mut self, input: Input, mut pad: PadState, settings: Settings) -> Output {
+        self.tick = self.tick.wrapping_add(1);
         if !settings.enabled {
-            return Output { pad, mouse_delta: [0; 2] };
+            return Output { pad, mouse_delta: [0; 2], haptics: Haptics::default() };
         }
 
         let mut gyro_paddle = false;
@@ -197,54 +272,84 @@ impl Processor {
             }
         }
 
+        let mut haptics = Haptics::default();
         if !settings.left_enabled {
             self.left_analog_reset();
             self.left_direction = None;
+            self.left_clicking = false;
+            self.left_slide.reset();
         } else {
-        match settings.left_mode {
-            LeftMode::Dpad => {
-                self.left_analog_reset();
-                if input.left.down && input.left_click {
-                    if let Some(sector) = direction_sector(
-                        input.left.x,
-                        input.left.y,
-                        settings.left_deadzone.min(0.35),
-                        self.left_direction,
-                    ) {
-                        self.left_direction = Some(sector);
-                        pad.buttons |= direction_buttons(sector);
-                    }
-                } else {
-                    self.left_direction = None;
-                }
-            }
-            LeftMode::Analog => {
-                self.left_direction = None;
-                if input.left.down {
-                    if !self.left_touching {
-                        self.left_origin = [input.left.x, input.left.y];
-                    }
-                    self.left_touching = true;
-                    let center = match settings.left_algorithm {
-                        LeftAlgorithm::Hybrid => self.left_origin,
-                        LeftAlgorithm::Absolute => [0.5, 0.5],
-                    };
-                    let stick = analog_stick(
-                        [input.left.x - center[0], center[1] - input.left.y],
-                        settings.left_sensitivity,
-                        settings.left_deadzone,
-                    );
-                    // Keep the physical stick usable: the more deliberate input wins.
-                    let physical = [pad.left_x, pad.left_y];
-                    if length_sq(stick) >= length_sq(physical) {
-                        pad.left_x = stick[0];
-                        pad.left_y = stick[1];
-                    }
-                } else {
+            match settings.left_mode {
+                LeftMode::Dpad => {
                     self.left_analog_reset();
+                    self.left_slide.reset();
+                    let clicking = input.left.down && input.left_click;
+                    if settings.haptics_enabled && settings.left_haptics_enabled {
+                        if clicking && !self.left_clicking {
+                            haptics.left_gain_db = Some(HAPTIC_CLICK_GAIN_DB);
+                        } else if !clicking && self.left_clicking {
+                            haptics.left_gain_db = Some(HAPTIC_RELEASE_GAIN_DB);
+                        }
+                    }
+                    self.left_clicking = clicking;
+
+                    if clicking {
+                        if let Some(sector) = direction_sector(
+                            input.left.x,
+                            input.left.y,
+                            settings.left_deadzone.min(0.35),
+                            self.left_direction,
+                        ) {
+                            if self.left_direction.is_some_and(|previous| previous != sector)
+                                && settings.haptics_enabled
+                                && settings.left_haptics_enabled
+                            {
+                                // A sector transition is deliberately much
+                                // weaker than the physical click/release.
+                                haptics.left_gain_db = Some(HAPTIC_SUBTLE_GAIN_DB);
+                            }
+                            self.left_direction = Some(sector);
+                            pad.buttons |= direction_buttons(sector);
+                        }
+                    } else {
+                        self.left_direction = None;
+                    }
+                }
+                LeftMode::Analog => {
+                    self.left_direction = None;
+                    self.left_clicking = false;
+                    if input.left.down {
+                        if !self.left_touching {
+                            self.left_origin = [input.left.x, input.left.y];
+                        }
+                        self.left_touching = true;
+                        let center = match settings.left_algorithm {
+                            LeftAlgorithm::Hybrid => self.left_origin,
+                            LeftAlgorithm::Absolute => [0.5, 0.5],
+                        };
+                        let stick = analog_stick(
+                            [input.left.x - center[0], center[1] - input.left.y],
+                            settings.left_sensitivity,
+                            settings.left_deadzone,
+                        );
+                        // Keep the physical stick usable: the more deliberate input wins.
+                        let physical = [pad.left_x, pad.left_y];
+                        if length_sq(stick) >= length_sq(physical) {
+                            pad.left_x = stick[0];
+                            pad.left_y = stick[1];
+                        }
+                        if settings.haptics_enabled
+                            && settings.left_haptics_enabled
+                            && self.left_slide.update(input.left, self.tick)
+                        {
+                            haptics.left_gain_db = Some(HAPTIC_SUBTLE_GAIN_DB);
+                        }
+                    } else {
+                        self.left_analog_reset();
+                        self.left_slide.reset();
+                    }
                 }
             }
-        }
         }
 
         let mut mouse = [0.0; 2];
@@ -256,9 +361,16 @@ impl Processor {
             }
             self.right_touching = true;
             self.right_previous = [input.right.x, input.right.y];
+            if settings.haptics_enabled
+                && settings.right_haptics_enabled
+                && self.right_slide.update(input.right, self.tick)
+            {
+                haptics.right_gain_db = Some(HAPTIC_SUBTLE_GAIN_DB);
+            }
         } else {
             self.right_touching = false;
             self.right_previous = [0.0; 2];
+            self.right_slide.reset();
         }
 
         let gyro_active = settings.gyro_enabled
@@ -272,6 +384,7 @@ impl Processor {
         Output {
             pad,
             mouse_delta: self.quantize(mouse),
+            haptics,
         }
     }
 
@@ -408,6 +521,9 @@ mod tests {
             left_deadzone: 0.10,
             right_enabled: true,
             right_sensitivity: 1400.0,
+            haptics_enabled: true,
+            left_haptics_enabled: true,
+            right_haptics_enabled: true,
             gyro_enabled: true,
             gyro_sensitivity: 1.0,
             gyro_deadzone: 0.0,
