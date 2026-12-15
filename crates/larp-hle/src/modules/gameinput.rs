@@ -43,11 +43,6 @@ pub(crate) use feedback::set_feedback_strength;
 use feedback::{Feedback, Motors};
 pub(crate) use mnk::aim_settings;
 
-/// Whether the optional Steam Controller 2026 mapper is enabled for this launch.
-pub(crate) fn steam_controller_enabled() -> bool {
-    steam::enabled()
-}
-
 /// The F10 settings menu has the input.
 pub(crate) fn f10_open() -> bool {
     mnk::MENU_OPEN.load(Ordering::Relaxed)
