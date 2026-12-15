@@ -156,23 +156,62 @@ fn ps_pads_to_hid() -> bool {
 }
 
 type Gamepad = *mut c_void;
+type HidDevice = *mut c_void;
 type Export = unsafe extern "system" fn() -> isize;
+
+/// Optional public SDL HIDAPI entry points used for a second, write-only-in-
+/// practice handle. The gamepad handle remains owned by SDL's input driver.
+#[derive(Clone, Copy)]
+struct HidApi {
+    get_joystick_path_for_id: unsafe extern "C" fn(u32) -> *const c_char,
+    open_path: unsafe extern "C" fn(*const c_char) -> HidDevice,
+    write: unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int,
+    close: unsafe extern "C" fn(HidDevice),
+}
 
 /// The SDL functions used, with their signatures from SDL 3.4's headers.
 macro_rules! api {
     ($($field:ident: $name:literal => $ty:ty,)*) => {
         struct Api {
             $($field: $ty,)*
+            hid: Option<HidApi>,
         }
 
         impl Api {
             fn bind(find: impl Fn(&CStr) -> Result<Export, String>) -> Result<Api, String> {
+                // Trackpad haptics are optional: an older or reduced SDL build
+                // must not prevent ordinary gamepad input from starting.
+                let hid = (|| -> Option<HidApi> {
+                    Some(HidApi {
+                        get_joystick_path_for_id: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(u32) -> *const c_char>(
+                                find(c"SDL_GetJoystickPathForID").ok()?
+                            )
+                        },
+                        open_path: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(*const c_char) -> HidDevice>(
+                                find(c"SDL_hid_open_path").ok()?
+                            )
+                        },
+                        write: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int>(
+                                find(c"SDL_hid_write").ok()?
+                            )
+                        },
+                        close: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice)>(
+                                find(c"SDL_hid_close").ok()?
+                            )
+                        },
+                    })
+                })();
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
                         // SAFETY: SDL's export of that name, of that signature.
                         unsafe { std::mem::transmute::<Export, $ty>(f) }
                     },)*
+                    hid,
                 })
             }
         }
@@ -243,6 +282,39 @@ impl Api {
     fn error(&self) -> String {
         // SAFETY: SDL's own string, valid until its next call on this thread.
         unsafe { text((self.get_error)()) }
+    }
+
+    /// Open a second HIDAPI handle for the exact collection SDL assigned to
+    /// this joystick. On Windows HIDAPI opens with shared read/write access,
+    /// so this output handle does not take ownership of SDL's input stream.
+    fn open_haptics(&self, id: u32) -> Option<HidDevice> {
+        let hid = self.hid?;
+        // SAFETY: SDL returns a borrowed path for this live joystick ID.
+        let path = unsafe { (hid.get_joystick_path_for_id)(id) };
+        if path.is_null() {
+            return None;
+        }
+        // SAFETY: the path is the UTF-8 device path returned by SDL.
+        let handle = unsafe { (hid.open_path)(path) };
+        (!handle.is_null()).then_some(handle)
+    }
+
+    fn close_haptics(&self, handle: HidDevice) {
+        if let Some(hid) = self.hid {
+            // SAFETY: this is an open handle returned by SDL_hid_open_path.
+            unsafe { (hid.close)(handle) };
+        }
+    }
+
+    /// Triton report 0x82 is a finite pad-local haptic command. We expose
+    /// only the discrete tick command here, not arbitrary HID report writes.
+    fn write_trackpad_haptic(&self, handle: HidDevice, side: u8, gain_db: i8) -> bool {
+        let Some(hid) = self.hid else {
+            return false;
+        };
+        let report = [0x82, side, 0x01, gain_db as u8];
+        // SAFETY: an open HIDAPI handle and the fixed four-byte Triton report.
+        unsafe { (hid.write)(handle, report.as_ptr(), report.len()) } == report.len() as c_int
     }
 
     /// Reads one finger from one of Triton's two SDL touchpads.
@@ -507,6 +579,8 @@ struct Pad {
     steam: Option<SteamPad>,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
+    /// Separate shared-access HID handle used only for finite trackpad haptics.
+    haptics: Option<HidDevice>,
 }
 
 struct SteamPad {
@@ -654,9 +728,12 @@ impl Thread<'_> {
                 continue;
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
+            let pad = self.pads[slot].take().expect("checked above");
+            if let Some(handle) = pad.haptics {
+                self.api.close_haptics(handle);
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
-            self.pads[slot] = None;
             lock(&self.shared.pads)[slot] = None;
         }
         self.refused.retain(|id| listed.contains(id));
@@ -689,6 +766,15 @@ impl Thread<'_> {
             tracing::info!(slot, is_playstation, is_steam, vendor = format_args!("{vendor:#06x}"), product = format_args!("{product:#06x}"), "host pads: connected: {name}");
             let raw = Raw::read(&self.api, gamepad, is_steam);
             let state = raw.state();
+            let haptics = if is_steam && self.steam_settings.haptics_enabled() {
+                let handle = self.api.open_haptics(id);
+                if handle.is_none() {
+                    tracing::warn!(slot, "Steam Controller trackpad haptics unavailable: SDL HIDAPI output handle could not be opened");
+                }
+                handle
+            } else {
+                None
+            };
             let steam = if is_steam && self.steam_settings.enabled {
                 let wants_gyro = self.steam_settings.gyro_enabled();
                 let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
@@ -719,6 +805,7 @@ impl Thread<'_> {
                 is_steam,
                 steam,
                 rumble: None,
+                haptics,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
@@ -767,6 +854,27 @@ impl Thread<'_> {
                 down = state_down(state);
                 if output.mouse_delta != [0, 0] {
                     crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
+                }
+                if let (Some(handle), Some(_)) = (pad.haptics, self.api.hid) {
+                    let mut failed = false;
+                    for (side, gain) in [
+                        (0x01, output.haptics.left_gain_db),
+                        (0x02, output.haptics.right_gain_db),
+                    ] {
+                        let Some(gain_db) = gain else {
+                            continue;
+                        };
+                        if !self.api.write_trackpad_haptic(handle, side, gain_db) {
+                            failed = true;
+                            break;
+                        }
+                    }
+                    if failed {
+                        if let Some(handle) = pad.haptics.take() {
+                            self.api.close_haptics(handle);
+                        }
+                        tracing::warn!(slot, "Steam Controller trackpad haptics disabled after an HID output write failed");
+                    }
                 }
             }
             let state_changed = raw != pad.raw || state != pad.state;
@@ -836,6 +944,9 @@ impl Thread<'_> {
     /// Closes the pads and stops SDL.
     fn stop(&mut self) {
         for pad in self.pads.iter_mut().filter_map(Option::take) {
+            if let Some(handle) = pad.haptics {
+                self.api.close_haptics(handle);
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
         }
