@@ -47,7 +47,7 @@ Trackpad haptics are emitted as finite, pad-local events through a second SDL HI
 The implemented effects are deliberately sparse:
 
 - **Left pad, D-pad mode:** physical click down sends a short click event at `-24 dB`; physical release sends the same event at `-30 dB`. A held-click sector transition sends one weaker tick at `-36 dB`. No event repeats while a sector stays unchanged.
-- **Left pad, analog mode:** first touch only establishes a baseline. Sliding by at least `0.006` of the normalized pad width/height sends a weak `-36 dB` tick.
+- **Left pad, analog mode:** first touch only establishes a baseline. Sliding by at least `0.006` of the normalized pad width/height sends a weak `-36 dB` tick. A physical click also sends the short press/release click events.
 - **Right pad, camera mode:** first touch only establishes a baseline. Sliding uses the same weak `-36 dB` tick.
 - Movement ticks are limited to one per 80 poll updates (approximately 80 ms at the current 1 ms polling period). Rate-limited movement is discarded rather than queued, so a stationary finger cannot cause delayed or repeating vibration.
 
