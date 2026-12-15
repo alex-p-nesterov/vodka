@@ -665,6 +665,9 @@ mod tests {
         let pressed = processor.update(input_at(0.0, true), PadState::default(), s);
         assert_eq!(pressed.haptics.left, Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB)));
 
+        let held_same_sector = processor.update(input_at(0.0, true), PadState::default(), s);
+        assert_eq!(held_same_sector.haptics.left, None);
+
         let changed = processor.update(
             input_at(std::f32::consts::FRAC_PI_2, true),
             PadState::default(),
