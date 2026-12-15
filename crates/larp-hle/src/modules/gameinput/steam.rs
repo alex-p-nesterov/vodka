@@ -719,7 +719,7 @@ mod tests {
         );
         for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
             assert_eq!(
-                processor.update(input, PadState::default(), s).haptics.right_gain_db,
+                processor.update(input, PadState::default(), s).haptics.right,
                 None
             );
         }
