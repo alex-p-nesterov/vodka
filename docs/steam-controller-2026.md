@@ -40,13 +40,22 @@ Sensitivity, dead zone, and horizontal/vertical inversion are configurable. SDL 
 
 The four paddles have independent assignments: left upper, left lower, right upper and right lower. Each can be unassigned, mapped to A/B/X/Y, LB/RB, View/Menu, left/right stick click, or used as a hold-to-activate gyro gate. Multiple held paddles are processed together. The normal per-device state lifecycle clears virtual holds when the device disconnects.
 
-## Haptics status
+## Trackpad haptics
 
-**Independent left/right touchpad haptics are not implemented in this input-only stage.** SDL's public Gamepad API exposes the touchpads and sensors but does not expose a separate left-pad/right-pad haptic pulse interface for Triton. The ordinary SDL rumble path is not a substitute for the distinct pad-click and direction-change effects specified for this controller.
+Trackpad haptics are emitted as finite, pad-local events through a second SDL HIDAPI handle opened for the exact joystick path returned by `SDL_GetJoystickPathForID`. SDL keeps owning the gamepad input handle; the haptics handle is used only for the restricted Triton output report `0x82` and is closed on disconnect, write failure, and shutdown. It does not use DualSense's WASAPI transport or SDL's ordinary grip-rumble path.
 
-Steamworks' Steam Input API does document side-selective haptic events for the 2026 controller, but VODKA does not introduce that runtime dependency. A direct Windows HID output backend remains a separate follow-up: it must use only a protocol verified against the physical controller/Puck, must avoid conflicting with SDL's open handles, and must fail without affecting input. No guessed HID output reports are sent by this implementation.
+The implemented effects are deliberately sparse:
 
-Until that backend is verified, no trackpad haptics setting is shown in the launcher and the feature is not advertised as supported.
+- **Left pad, D-pad mode:** physical click down sends a short click event at `-24 dB`; physical release sends the same event at `-30 dB`. A held-click sector transition sends one weaker tick at `-36 dB`. No event repeats while a sector stays unchanged.
+- **Left pad, analog mode:** first touch only establishes a baseline. Sliding by at least `0.006` of the normalized pad width/height sends a weak `-36 dB` tick.
+- **Right pad, camera mode:** first touch only establishes a baseline. Sliding uses the same weak `-36 dB` tick.
+- Movement ticks are limited to one per 80 poll updates (approximately 80 ms at the current 1 ms polling period). Rate-limited movement is discarded rather than queued, so a stationary finger cannot cause delayed or repeating vibration.
+
+Simple touch does not generate haptics. No continuous rumble is used. Input and camera operation continue if the HID output handle cannot be opened or a write fails; in that case only trackpad haptics are disabled for that connection.
+
+Haptics default to enabled when Steam Controller support is enabled. They can be disabled globally or per pad with environment overrides: `LARP_STEAM_HAPTICS=0`, `LARP_STEAM_LEFT_HAPTICS=0`, and `LARP_STEAM_RIGHT_HAPTICS=0`. These are runtime overrides; no separate launcher controls are added in this stage.
+
+The output command layout follows SDL's Triton `MsgHapticCommand` definition: report `0x82`, side `0x01` (left) or `0x02` (right), command `0x02` (click) or `0x01` (tick), then signed gain in dB. Physical acceptance is still required on the USB Puck: verify click down/up feel, one weak transition tick per sector change, and movement ticks on both pads at the intended strength.
 
 ## Troubleshooting
 
@@ -62,6 +71,6 @@ Until that backend is verified, no trackpad haptics setting is shown in the laun
 - The Steam mapper is opt-in. Non-Steam SDL pads continue through the existing raw state path.
 - Unit tests cover the eight D-pad sectors, click gating, direction changes and hysteresis, hybrid/absolute stick maths, dead zone and diagonal normalization, right-pad relative deltas, gyro gate/repeat-timestamp behaviour, paddle mappings and independent left-pad disable.
 - Run `cargo test -p larp-hle` and the launcher's existing checks before packaging.
-- Physical acceptance is still required: USB Puck discovery, hot-plug/reconnect, all four paddles, gyro axes/signs, touchpad click mapping, camera capture/focus transitions, and regression tests with XInput and DualSense. These tests have **not** been run as part of this source change.
+- Physical acceptance is still required: USB Puck discovery, hot-plug/reconnect, all four paddles, gyro axes/signs, touchpad click mapping, camera capture/focus transitions, the new pad-local haptic effects, and regression tests with XInput and DualSense. These hardware tests have **not** been run as part of this source change.
 
 No in-game settings menu or F10 hotkey is added. All new configuration is stored in the existing launcher configuration and takes effect on the next launch.
