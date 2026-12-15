@@ -1,9 +1,9 @@
 //! Steam Controller 2026 input mapping, independent of SDL and Windows.
 //!
 //! SDL owns device discovery and sampling. This module turns SDL's normalized
-//! touchpad and sensor samples into the existing gamepad state and relative
-//! camera deltas. It deliberately contains no HID commands: SDL 3.4 exposes
-//! no independent trackpad haptic command; this mapper sends no haptic reports.
+//! touchpad and sensor samples into the existing gamepad state, relative camera
+//! deltas, and semantic finite haptic events. The SDL thread translates those
+//! events into the narrowly allowlisted Triton pad-tick output report.
 
 use std::time::Duration;
 
@@ -14,6 +14,8 @@ const GYRO_MIN_SAMPLE: Duration = Duration::from_micros(3_500);
 const GYRO_MAX_GAP: Duration = Duration::from_millis(35);
 const TRACKPAD_MAX_STEP: f32 = 0.25;
 const DIRECTION_HYSTERESIS: f32 = 0.08;
+const HAPTIC_COMMAND_TICK: u8 = 0x01;
+const HAPTIC_COMMAND_CLICK: u8 = 0x02;
 const HAPTIC_CLICK_GAIN_DB: i8 = -24;
 const HAPTIC_RELEASE_GAIN_DB: i8 = -30;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -36;
@@ -179,11 +181,27 @@ pub(super) struct Input {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct HapticEffect {
+    pub command: u8,
+    pub gain_db: i8,
+}
+
+impl HapticEffect {
+    const fn tick(gain_db: i8) -> Self {
+        Self { command: HAPTIC_COMMAND_TICK, gain_db }
+    }
+
+    const fn click(gain_db: i8) -> Self {
+        Self { command: HAPTIC_COMMAND_CLICK, gain_db }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Haptics {
-    /// Finite tick gain for the left touchpad; None means no event.
-    pub left_gain_db: Option<i8>,
-    /// Finite tick gain for the right touchpad; None means no event.
-    pub right_gain_db: Option<i8>,
+    /// Finite effect for the left touchpad; None means no event.
+    pub left: Option<HapticEffect>,
+    /// Finite effect for the right touchpad; None means no event.
+    pub right: Option<HapticEffect>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -286,9 +304,9 @@ impl Processor {
                     let clicking = input.left.down && input.left_click;
                     if settings.haptics_enabled && settings.left_haptics_enabled {
                         if clicking && !self.left_clicking {
-                            haptics.left_gain_db = Some(HAPTIC_CLICK_GAIN_DB);
+                            haptics.left = Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB));
                         } else if !clicking && self.left_clicking {
-                            haptics.left_gain_db = Some(HAPTIC_RELEASE_GAIN_DB);
+                            haptics.left = Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB));
                         }
                     }
                     self.left_clicking = clicking;
@@ -306,7 +324,7 @@ impl Processor {
                             {
                                 // A sector transition is deliberately much
                                 // weaker than the physical click/release.
-                                haptics.left_gain_db = Some(HAPTIC_SUBTLE_GAIN_DB);
+                                haptics.left = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
                             }
                             self.left_direction = Some(sector);
                             pad.buttons |= direction_buttons(sector);
@@ -342,7 +360,7 @@ impl Processor {
                             && settings.left_haptics_enabled
                             && self.left_slide.update(input.left, self.tick)
                         {
-                            haptics.left_gain_db = Some(HAPTIC_SUBTLE_GAIN_DB);
+                            haptics.left = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
                         }
                     } else {
                         self.left_analog_reset();
@@ -365,7 +383,7 @@ impl Processor {
                 && settings.right_haptics_enabled
                 && self.right_slide.update(input.right, self.tick)
             {
-                haptics.right_gain_db = Some(HAPTIC_SUBTLE_GAIN_DB);
+                haptics.right = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
             }
         } else {
             self.right_touching = false;
@@ -636,21 +654,21 @@ mod tests {
         let s = settings();
 
         let pressed = processor.update(input_at(0.0, true), PadState::default(), s);
-        assert_eq!(pressed.haptics.left_gain_db, Some(HAPTIC_CLICK_GAIN_DB));
+        assert_eq!(pressed.haptics.left, Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB)));
 
         let changed = processor.update(
             input_at(std::f32::consts::FRAC_PI_2, true),
             PadState::default(),
             s,
         );
-        assert_eq!(changed.haptics.left_gain_db, Some(HAPTIC_SUBTLE_GAIN_DB));
+        assert_eq!(changed.haptics.left, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
 
         let released = processor.update(
             input_at(std::f32::consts::FRAC_PI_2, false),
             PadState::default(),
             s,
         );
-        assert_eq!(released.haptics.left_gain_db, Some(HAPTIC_RELEASE_GAIN_DB));
+        assert_eq!(released.haptics.left, Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB)));
     }
 
     #[test]
@@ -670,8 +688,8 @@ mod tests {
         input.left.x += 0.02;
         input.right.x += 0.02;
         let moved = processor.update(input, PadState::default(), s);
-        assert_eq!(moved.haptics.left_gain_db, Some(HAPTIC_SUBTLE_GAIN_DB));
-        assert_eq!(moved.haptics.right_gain_db, Some(HAPTIC_SUBTLE_GAIN_DB));
+        assert_eq!(moved.haptics.left, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
+        assert_eq!(moved.haptics.right, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
 
         let stationary = processor.update(input, PadState::default(), s);
         assert_eq!(stationary.haptics, Haptics::default());
@@ -689,14 +707,14 @@ mod tests {
         processor.update(input, PadState::default(), s);
         input.right.x += 0.02;
         assert_eq!(
-            processor.update(input, PadState::default(), s).haptics.right_gain_db,
-            Some(HAPTIC_SUBTLE_GAIN_DB)
+            processor.update(input, PadState::default(), s).haptics.right,
+            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
         );
 
         // A second movement inside the cooldown is consumed, not queued.
         input.right.x += 0.02;
         assert_eq!(
-            processor.update(input, PadState::default(), s).haptics.right_gain_db,
+            processor.update(input, PadState::default(), s).haptics.right,
             None
         );
         for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
@@ -709,8 +727,8 @@ mod tests {
         // A new movement after the cooldown can produce the next finite tick.
         input.right.x += 0.02;
         assert_eq!(
-            processor.update(input, PadState::default(), s).haptics.right_gain_db,
-            Some(HAPTIC_SUBTLE_GAIN_DB)
+            processor.update(input, PadState::default(), s).haptics.right,
+            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
         );
     }
 
