@@ -318,8 +318,13 @@ impl Api {
             return false;
         };
         let report = [0x82, side, effect.command, effect.gain_db as u8];
+        // Windows HIDAPI pads short output reports to the descriptor's
+        // maximum output-report length. A successful write can therefore
+        // return more than this four-byte command; only short/failed writes
+        // are errors.
         // SAFETY: an open HIDAPI handle and the fixed four-byte Triton report.
-        unsafe { (hid.write)(handle, report.as_ptr(), report.len()) } == report.len() as c_int
+        let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
+        hid_write_succeeded(written, report.len())
     }
 
     /// Reads one finger from one of Triton's two SDL touchpads.
@@ -422,6 +427,24 @@ impl Api {
         // SAFETY: as above.
         unsafe { (self.free)(list.cast()) };
         Some(ids)
+    }
+}
+
+fn hid_write_succeeded(written: c_int, requested: usize) -> bool {
+    written >= 0 && (written as usize) >= requested
+}
+
+#[cfg(test)]
+mod haptic_transport_tests {
+    use super::*;
+
+    #[test]
+    fn windows_hidapi_padded_output_report_counts_as_success() {
+        assert!(hid_write_succeeded(4, 4));
+        assert!(hid_write_succeeded(10, 4));
+        assert!(!hid_write_succeeded(3, 4));
+        assert!(!hid_write_succeeded(0, 4));
+        assert!(!hid_write_succeeded(-1, 4));
     }
 }
 
