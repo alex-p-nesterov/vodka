@@ -306,8 +306,8 @@ impl Api {
         }
     }
 
-    /// Triton report 0x82 is a finite pad-local haptic command. We expose
-    /// only the discrete tick command here, not arbitrary HID report writes.
+    /// Triton report 0x82 carries finite pad-local click/tick commands.
+    /// Only typed effects emitted by the Steam mapper can reach this writer.
     fn write_trackpad_haptic(
         &self,
         handle: HidDevice,
