@@ -724,7 +724,7 @@ impl Thread<'_> {
             lock(&self.shared.pads)[slot] = Some(Snapshot {
                 id,
                 state,
-                down: state_down(state),
+                down: if is_steam { state_down(state) } else { raw.down() },
                 changes: self.changes[slot],
                 is_playstation,
             });
