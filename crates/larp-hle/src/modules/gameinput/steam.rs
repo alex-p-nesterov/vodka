@@ -482,7 +482,8 @@ mod tests {
         let mut input = Input { left: Touch { down: true, x: 0.25, y: 0.25 }, ..Default::default() };
         let first = processor.update(input, PadState::default(), s);
         assert_eq!([first.pad.left_x, first.pad.left_y], [0.0, 0.0]);
-        input.left.x = 0.5;
+        // Move half a pad-width from the touch origin to reach full stick deflection.
+        input.left.x = 0.75;
         input.left.y = 0.25;
         let moved = processor.update(input, PadState::default(), s);
         assert!(moved.pad.left_x > 0.9);
