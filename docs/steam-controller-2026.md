@@ -6,11 +6,11 @@ This is an experimental Windows-first input path for Valve's 2026 Steam Controll
 
 - Use an SDL 3.4.x runtime with the Steam Triton HIDAPI driver. The VODKA runtime manifest currently pins SDL 3.4.20; the SDL 3.4.20 source already includes the Triton driver, its Puck device IDs, and the public Gamepad touchpad/sensor APIs used here. The 3.4.22 target from the original specification is not silently substituted: VODKA verifies runtime files by SHA-256, so a runtime update must include the exact verified DLL hash.
 - VODKA loads `SDL3.dll` from its runtime folder or the folder named by `LARP_SDL_PATH`. Do not replace a verified runtime DLL with an unverified build.
-- The mapper recognises Valve VID `0x28DE` and Triton PIDs `0x1302` (USB controller), `0x1304` (Proteus Puck) and `0x1305` (Nereid receiver). Bluetooth PID `0x1303` is deliberately excluded from this first USB/Puck stage. SDL remains responsible for enumeration, transport and HID report decoding.
-- Pair the controller with the Puck before launching the game. Steam's support instructions may require opening Steam for the initial/manual re-pair. VODKA's runtime input path itself does not call Steamworks or Steam Input; **operation on a host with Steam completely closed has not yet been confirmed on physical hardware**.
+- The mapper recognises Valve VID `0x28DE` and Triton PIDs `0x1302` (USB controller), `0x1304` (Proteus Puck) and `0x1305` (Nereid receiver). The Steam Controller's native Bluetooth PID `0x1303` is deliberately excluded from this first USB/Puck stage. This limitation applies only to the Steam Controller's own Bluetooth mode; ordinary Bluetooth gamepads using the existing XInput path are separate. SDL remains responsible for enumeration, transport and HID report decoding.
+- Pair the Steam Controller with the Puck before launching the game. **The paired controller has been verified working in VODKA with the Steam Client completely closed.** Steamworks and Steam Input are not runtime requirements. Initial/manual pairing may still follow Valve's pairing procedure.
 - Steam Input can create a virtual controller or remap the same physical device. If inputs are duplicated, the Puck is not visible to SDL, or extra controls disappear, disable Steam Input for VODKA in Steam's per-game controller settings and test again. Steam Client is not an intended runtime dependency.
 
-Bluetooth and Linux are not claimed as supported by this implementation. The first acceptance target is the USB Puck on Windows x64.
+The Steam Controller's native Bluetooth mode (PID `0x1303`) and Linux support are not claimed by this implementation; the verified Steam Controller connection is USB/Puck on Windows x64. This does not disable standard Bluetooth XInput controllers. A Flydigi Direwolf 2 connected over Bluetooth in XInput mode has been tested with VODKA.
 
 ## Implementation architecture
 
@@ -184,12 +184,12 @@ Until these checks pass, the event-generation policy is implemented, but **physi
 
 - Existing XInput and DualSense backends are not rewritten. Steam-specific button filtering and virtual state are applied only after SDL identifies the Triton VID/PID pair.
 - The Steam mapper is opt-in. Non-Steam SDL pads continue through the existing raw state path.
+- The existing XInput path has been tested with a Flydigi Direwolf 2 connected over Bluetooth. Switching active input between the Steam Controller and this XInput gamepad works at runtime without restarting the game.
 - Unit tests cover the eight D-pad sectors, click gating, direction changes and hysteresis, hybrid/absolute stick maths, dead zone and diagonal normalization, right-pad relative deltas, gyro gate/repeat-timestamp behaviour, paddle mappings and independent left-pad disable.
 - Additional mapper tests cover haptic event selection for D-pad click/sector transitions, analog and camera sliding, touch-only silence, click feedback in analog mode, cooldown behavior, and global/per-pad disable flags. These tests exercise event generation only, not the physical HID transport.
 - Run `cargo test -p larp-hle` and the launcher's existing checks before packaging.
 - Non-haptic input behavior has been tested on the USB/Puck setup and is working: device discovery and reconnect, touchpad coordinates and click mapping, right-stick capacitive touch, all four paddles, gyro axes/signs/timing, right-pad and gyro camera input, and capture/focus transitions. These are not outstanding hardware-acceptance items.
-- The existing XInput and DualSense backends remain unchanged; their regression coverage is separate from the Steam Controller input validation.
-- Trackpad haptics do not work and remain unsupported. Mapper tests validate semantic event generation and rate limiting only; they do not validate device-side output.
-- Trackpad haptics are a known non-working/unsupported area. Mapper tests validate event generation and rate limiting only; they do not validate device-side output. Do not count those unit tests as hardware haptic acceptance.
+- The existing XInput and DualSense backends remain unchanged; the Bluetooth Flydigi Direwolf 2 test exercises the existing XInput path, not the Steam Controller mapper.
+- Trackpad haptics do not work and remain unsupported. Mapper tests validate semantic event generation and rate limiting only; they do not validate device-side output. Do not count those unit tests as hardware haptic acceptance.
 
 No in-game settings menu or F10 hotkey is added. All new configuration is stored in the existing launcher configuration and takes effect on the next launch.
