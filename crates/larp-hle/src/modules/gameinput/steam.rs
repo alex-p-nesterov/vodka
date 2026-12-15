@@ -262,6 +262,7 @@ pub(super) struct Processor {
     left_origin: [f32; 2],
     left_direction: Option<u8>,
     left_clicking: bool,
+    last_sector_haptic_tick: Option<u64>,
     left_slide: SlideFeedback,
     right_touching: bool,
     right_previous: [f32; 2],
@@ -318,13 +319,19 @@ impl Processor {
                             settings.left_deadzone.min(0.35),
                             self.left_direction,
                         ) {
-                            if self.left_direction.is_some_and(|previous| previous != sector)
+                            let sector_changed = self.left_direction.is_some_and(|previous| previous != sector);
+                            let sector_haptic_ready = self.last_sector_haptic_tick
+                                .is_none_or(|last| self.tick.saturating_sub(last) >= SLIDE_HAPTIC_INTERVAL_TICKS);
+                            if sector_changed
+                                && sector_haptic_ready
                                 && settings.haptics_enabled
                                 && settings.left_haptics_enabled
                             {
                                 // A sector transition is deliberately much
-                                // weaker than the physical click/release.
+                                // weaker than the physical click/release, and
+                                // secondary ticks share the movement cooldown.
                                 haptics.left = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
+                                self.last_sector_haptic_tick = Some(self.tick);
                             }
                             self.left_direction = Some(sector);
                             pad.buttons |= direction_buttons(sector);
@@ -681,6 +688,48 @@ mod tests {
             s,
         );
         assert_eq!(released.haptics.left, Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB)));
+    }
+
+    #[test]
+    fn dpad_sector_haptics_are_rate_limited_but_direction_input_is_not() {
+        let mut processor = Processor::default();
+        let s = settings();
+
+        let first = processor.update(input_at(0.0, true), PadState::default(), s);
+        assert_eq!(first.pad.buttons, RIGHT);
+        assert_eq!(first.haptics.left, Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB)));
+
+        let second = processor.update(
+            input_at(std::f32::consts::FRAC_PI_2, true),
+            PadState::default(),
+            s,
+        );
+        assert_eq!(second.pad.buttons, UP);
+        assert_eq!(second.haptics.left, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
+
+        let third = processor.update(
+            input_at(std::f32::consts::PI, true),
+            PadState::default(),
+            s,
+        );
+        assert_eq!(third.pad.buttons, LEFT);
+        assert_eq!(third.haptics.left, None);
+
+        for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
+            let out = processor.update(input_at(std::f32::consts::PI, true), PadState::default(), s);
+            assert_eq!(out.haptics.left, None);
+        }
+
+        let after_cooldown = processor.update(
+            input_at(std::f32::consts::PI * 1.5, true),
+            PadState::default(),
+            s,
+        );
+        assert_eq!(after_cooldown.pad.buttons, DOWN);
+        assert_eq!(
+            after_cooldown.haptics.left,
+            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
+        );
     }
 
     #[test]
