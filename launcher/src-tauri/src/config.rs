@@ -703,6 +703,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn steam_controller_options_default_for_old_configs_and_round_trip() {
+        let mut config: Config =
+            serde_json::from_str(r#"{"launch":{"lazyPipelines":true}}"#).unwrap();
+
+        // Missing Steam fields in an old config must not block startup.
+        assert!(!config.launch.steam_controller);
+        assert!(config.launch.steam_left_enabled);
+        assert_eq!(config.launch.steam_left_mode, "dpad");
+        assert_eq!(config.launch.steam_left_algorithm, "hybrid");
+        assert_eq!(config.launch.steam_paddle_left_top, "none");
+
+        config.launch.steam_controller = true;
+        config.launch.steam_left_mode = "analog".into();
+        config.launch.steam_paddle_left_top = "gyro".into();
+        config.launch.steam_paddle_right_bottom = "a".into();
+        config.validate().unwrap();
+
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["launch"]["steamController"], true);
+        assert_eq!(saved["launch"]["steamLeftEnabled"], true);
+        assert_eq!(saved["launch"]["steamLeftMode"], "analog");
+        let restored = serde_json::from_value::<Config>(saved).unwrap();
+        assert_eq!(restored, config);
+
+        config.launch.steam_left_sensitivity = f32::NAN;
+        assert!(config.validate().is_err());
+    }
+
     #[cfg(windows)]
     #[test]
     fn existing_subdir_finds_portable_folders_only_when_present() {
