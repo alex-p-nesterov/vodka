@@ -631,6 +631,108 @@ mod tests {
     }
 
     #[test]
+    fn dpad_haptics_fire_on_click_release_and_sector_change_only() {
+        let mut processor = Processor::default();
+        let s = settings();
+
+        let pressed = processor.update(input_at(0.0, true), PadState::default(), s);
+        assert_eq!(pressed.haptics.left_gain_db, Some(HAPTIC_CLICK_GAIN_DB));
+
+        let changed = processor.update(
+            input_at(std::f32::consts::FRAC_PI_2, true),
+            PadState::default(),
+            s,
+        );
+        assert_eq!(changed.haptics.left_gain_db, Some(HAPTIC_SUBTLE_GAIN_DB));
+
+        let released = processor.update(
+            input_at(std::f32::consts::FRAC_PI_2, false),
+            PadState::default(),
+            s,
+        );
+        assert_eq!(released.haptics.left_gain_db, Some(HAPTIC_RELEASE_GAIN_DB));
+    }
+
+    #[test]
+    fn analog_and_camera_touchpads_haptic_on_slide_but_not_on_touch() {
+        let mut processor = Processor::default();
+        let mut s = settings();
+        s.left_mode = LeftMode::Analog;
+        let mut input = Input {
+            left: Touch { down: true, x: 0.5, y: 0.5 },
+            right: Touch { down: true, x: 0.5, y: 0.5 },
+            ..Default::default()
+        };
+
+        let touched = processor.update(input, PadState::default(), s);
+        assert_eq!(touched.haptics, Haptics::default());
+
+        input.left.x += 0.02;
+        input.right.x += 0.02;
+        let moved = processor.update(input, PadState::default(), s);
+        assert_eq!(moved.haptics.left_gain_db, Some(HAPTIC_SUBTLE_GAIN_DB));
+        assert_eq!(moved.haptics.right_gain_db, Some(HAPTIC_SUBTLE_GAIN_DB));
+
+        let stationary = processor.update(input, PadState::default(), s);
+        assert_eq!(stationary.haptics, Haptics::default());
+    }
+
+    #[test]
+    fn slide_haptics_are_rate_limited_without_delayed_repeats() {
+        let mut processor = Processor::default();
+        let mut s = settings();
+        s.left_mode = LeftMode::Analog;
+        let mut input = Input {
+            right: Touch { down: true, x: 0.5, y: 0.5 },
+            ..Default::default()
+        };
+        processor.update(input, PadState::default(), s);
+        input.right.x += 0.02;
+        assert_eq!(
+            processor.update(input, PadState::default(), s).haptics.right_gain_db,
+            Some(HAPTIC_SUBTLE_GAIN_DB)
+        );
+
+        // A second movement inside the cooldown is consumed, not queued.
+        input.right.x += 0.02;
+        assert_eq!(
+            processor.update(input, PadState::default(), s).haptics.right_gain_db,
+            None
+        );
+        for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
+            assert_eq!(
+                processor.update(input, PadState::default(), s).haptics.right_gain_db,
+                None
+            );
+        }
+
+        // A new movement after the cooldown can produce the next finite tick.
+        input.right.x += 0.02;
+        assert_eq!(
+            processor.update(input, PadState::default(), s).haptics.right_gain_db,
+            Some(HAPTIC_SUBTLE_GAIN_DB)
+        );
+    }
+
+    #[test]
+    fn haptics_can_be_disabled_globally_or_per_pad() {
+        let mut processor = Processor::default();
+        let mut s = settings();
+        s.left_haptics_enabled = false;
+        s.right_haptics_enabled = false;
+        let mut input = input_at(0.0, true);
+        input.right = Touch { down: true, x: 0.5, y: 0.5 };
+        let pressed = processor.update(input, PadState::default(), s);
+        assert_eq!(pressed.haptics, Haptics::default());
+
+        s.left_haptics_enabled = true;
+        s.right_haptics_enabled = true;
+        s.haptics_enabled = false;
+        let still_disabled = processor.update(input_at(0.0, true), PadState::default(), s);
+        assert_eq!(still_disabled.haptics, Haptics::default());
+    }
+
+    #[test]
     fn gyro_horizontal_axis_matches_right_pad_direction_and_can_be_inverted() {
         let mut processor = Processor::default();
         let mut s = settings();
