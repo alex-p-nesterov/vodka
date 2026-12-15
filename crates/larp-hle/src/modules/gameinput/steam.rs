@@ -599,6 +599,16 @@ mod tests {
     }
 
     #[test]
+    fn only_supported_steam_triton_vid_pid_pairs_are_selected() {
+        for product in [0x1302, 0x1304, 0x1305] {
+            assert!(is_device(0x28DE, product));
+        }
+        assert!(!is_device(0x28DE, 0x1303)); // Bluetooth is outside the USB/Puck first stage.
+        assert!(!is_device(0x054C, 0x1302));
+        assert!(!is_device(0x28DE, 0x1205));
+    }
+
+    #[test]
     fn disabled_controller_does_not_change_existing_pad_state() {
         let mut processor = Processor::default();
         let mut s = settings();
