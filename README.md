@@ -140,7 +140,7 @@ Use the top row of number keys. Release the number to keep that pressure, then r
 
 ### Steam Controller (2026) — experimental
 
-VODKA has an opt-in SDL3 input mapper for Valve's 2026 Steam Controller: left touchpad D-pad/analog, right touchpad camera input, gyro gating and four configurable rear paddles. Independent trackpad haptics and physical Puck validation are not complete. See the [Steam Controller 2026 guide](docs/steam-controller-2026.md) for requirements and current limitations.
+VODKA has an opt-in SDL3 input mapper for Valve's 2026 Steam Controller: left touchpad D-pad/analog, right touchpad camera input, gyro gating and four configurable rear paddles. The non-haptic input path has been tested on USB/Puck; trackpad haptics do not work and are unsupported. See the [Steam Controller 2026 guide](docs/steam-controller-2026.md) for requirements and current limitations.
 
 ### Post-Processing & Screen Effects
 
