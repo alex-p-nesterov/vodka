@@ -177,6 +177,7 @@ Until these checks pass, the event-generation policy is implemented, but **physi
 - **The sticks/buttons work but touchpads do not:** check that the runtime SDL3.dll is 3.4.20 or newer and that it includes the Steam Triton HIDAPI driver. A generic older SDL runtime may expose only the standard gamepad mapping.
 - **The gyro is unavailable:** the mapper logs a warning if SDL cannot enable the gyro. Touchpad and button input remain enabled; verify that the controller/Puck firmware exposes the gyro through the SDL sensor API.
 - **Camera input is absent:** test with the game window focused and camera capture active. The right pad/gyro feed the same relative-look path as native mouse input; they do not move the desktop cursor.
+- **Trackpad haptics do not work:** check whether the log contains `Steam Controller trackpad haptics unavailable` (the additional HID handle could not be opened) or `Steam Controller trackpad haptics disabled after an HID output write failed` (the host rejected an output write). If neither appears, that still does not confirm the controller executed the report: the current implementation has no device-side acknowledgement or proven physical-response check. Verify the three `LARP_STEAM_*_HAPTICS` flags are not set to `0`; haptics remain an unsupported feature until the correct output-capable HID collection and report behavior are verified.
 - **Inputs are duplicated or remapped:** disable Steam Input for VODKA and reconnect the controller before relaunching.
 
 ## Compatibility and verification status
@@ -184,6 +185,7 @@ Until these checks pass, the event-generation policy is implemented, but **physi
 - Existing XInput and DualSense backends are not rewritten. Steam-specific button filtering and virtual state are applied only after SDL identifies the Triton VID/PID pair.
 - The Steam mapper is opt-in. Non-Steam SDL pads continue through the existing raw state path.
 - Unit tests cover the eight D-pad sectors, click gating, direction changes and hysteresis, hybrid/absolute stick maths, dead zone and diagonal normalization, right-pad relative deltas, gyro gate/repeat-timestamp behaviour, paddle mappings and independent left-pad disable.
+- Additional mapper tests cover haptic event selection for D-pad click/sector transitions, analog and camera sliding, touch-only silence, click feedback in analog mode, cooldown behavior, and global/per-pad disable flags. These tests exercise event generation only, not the physical HID transport.
 - Run `cargo test -p larp-hle` and the launcher's existing checks before packaging.
 - Physical acceptance is still required: USB Puck discovery, hot-plug/reconnect, all four paddles, gyro axes/signs, touchpad click mapping, camera capture/focus transitions, and regression tests with XInput and DualSense.
 - Trackpad haptics are a known non-working/unsupported area. Mapper tests validate event generation and rate limiting only; they do not validate device-side output. Do not count those unit tests as hardware haptic acceptance.
