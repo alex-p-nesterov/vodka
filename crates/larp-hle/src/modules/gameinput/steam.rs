@@ -335,7 +335,15 @@ impl Processor {
                 }
                 LeftMode::Analog => {
                     self.left_direction = None;
-                    self.left_clicking = false;
+                    let clicking = input.left.down && input.left_click;
+                    if settings.haptics_enabled && settings.left_haptics_enabled {
+                        if clicking && !self.left_clicking {
+                            haptics.left = Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB));
+                        } else if !clicking && self.left_clicking {
+                            haptics.left = Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB));
+                        }
+                    }
+                    self.left_clicking = clicking;
                     if input.left.down {
                         if !self.left_touching {
                             self.left_origin = [input.left.x, input.left.y];
@@ -356,7 +364,8 @@ impl Processor {
                             pad.left_x = stick[0];
                             pad.left_y = stick[1];
                         }
-                        if settings.haptics_enabled
+                        if haptics.left.is_none()
+                            && settings.haptics_enabled
                             && settings.left_haptics_enabled
                             && self.left_slide.update(input.left, self.tick)
                         {
@@ -693,6 +702,27 @@ mod tests {
 
         let stationary = processor.update(input, PadState::default(), s);
         assert_eq!(stationary.haptics, Haptics::default());
+    }
+
+    #[test]
+    fn analog_left_pad_click_has_press_and_release_haptics_without_sliding() {
+        let mut processor = Processor::default();
+        let mut s = settings();
+        s.left_mode = LeftMode::Analog;
+        let mut input = Input {
+            left: Touch { down: true, x: 0.5, y: 0.5 },
+            ..Default::default()
+        };
+        let touched = processor.update(input, PadState::default(), s);
+        assert_eq!(touched.haptics.left, None);
+
+        input.left_click = true;
+        let pressed = processor.update(input, PadState::default(), s);
+        assert_eq!(pressed.haptics.left, Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB)));
+
+        input.left_click = false;
+        let released = processor.update(input, PadState::default(), s);
+        assert_eq!(released.haptics.left, Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB)));
     }
 
     #[test]
