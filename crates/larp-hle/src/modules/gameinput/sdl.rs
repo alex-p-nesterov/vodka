@@ -97,9 +97,9 @@ const SDL_GAMEPAD_BUTTON_TOUCHPAD: c_int = 20;
 const SDL_GAMEPAD_BUTTON_MISC4: c_int = 23;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
-/// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4),
-/// matching native PlayStation HID (`super::playstation`). Not given to the
-/// title: guide, paddles, misc.
+/// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4) for
+/// ordinary SDL input. The opt-in Steam mapper consumes it as left-pad click.
+/// Guide, paddles and other misc buttons are not given to the title.
 const BUTTONS: [(c_int, u32); 15] = [
     (0, A), // south
     (1, B), // east
@@ -729,15 +729,19 @@ fn state_down(state: PadState) -> u32 {
         | u32::from(state.right_trigger >= 0.5) << 17
 }
 
+fn raw_button_is_forwarded(button: c_int, steam_mapper_enabled: bool) -> bool {
+    button != SDL_GAMEPAD_BUTTON_TOUCHPAD || !steam_mapper_enabled
+}
+
 impl Raw {
-    fn read(api: &Api, gamepad: Gamepad, is_steam: bool) -> Raw {
-        // SAFETY: an open gamepad and SDL's button and axis numbers. SDL maps
-        // Triton's left touchpad click to public TOUCHPAD (20); unlike Sony's
-        // click it must not become the title's View button.
+    fn read(api: &Api, gamepad: Gamepad, steam_mapper_enabled: bool) -> Raw {
+        // SAFETY: an open gamepad and SDL's button and axis numbers. With the
+        // opt-in Steam mapper enabled, TOUCHPAD (20) is consumed separately as
+        // left-pad click; otherwise it retains its ordinary VIEW mapping.
         unsafe {
             Raw {
                 buttons: buttons_from(|button| {
-                    (button != SDL_GAMEPAD_BUTTON_TOUCHPAD || !is_steam)
+                    raw_button_is_forwarded(button, steam_mapper_enabled)
                         && (api.get_gamepad_button)(gamepad, button)
                 }),
                 axes: std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int)),
@@ -884,7 +888,8 @@ impl Thread<'_> {
             let product = unsafe { (self.api.get_gamepad_product_for_id)(id) };
             let is_steam = super::steam::is_device(vendor, product);
             tracing::info!(slot, is_playstation, is_steam, vendor = format_args!("{vendor:#06x}"), product = format_args!("{product:#06x}"), "host pads: connected: {name}");
-            let raw = Raw::read(&self.api, gamepad, is_steam);
+            let steam_mapper_enabled = is_steam && self.steam_settings.enabled;
+            let raw = Raw::read(&self.api, gamepad, steam_mapper_enabled);
             let state = raw.state();
             let haptics = if is_steam && self.steam_settings.haptics_enabled() {
                 let handle = self.api.open_haptics(id);
@@ -895,7 +900,7 @@ impl Thread<'_> {
             } else {
                 None
             };
-            let steam = if is_steam && self.steam_settings.enabled {
+            let steam = if steam_mapper_enabled {
                 let wants_gyro = self.steam_settings.gyro_enabled();
                 let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
                 let gyro_enabled = has_gyro && unsafe {
@@ -956,7 +961,7 @@ impl Thread<'_> {
             let Some(pad) = pad else {
                 continue;
             };
-            let raw = Raw::read(&self.api, pad.gamepad, pad.is_steam);
+            let raw = Raw::read(&self.api, pad.gamepad, pad.steam.is_some());
             let mut state = raw.state();
             let mut down = raw.down();
             if let Some(steam) = &mut pad.steam {
@@ -1157,6 +1162,13 @@ mod tests {
             assert_eq!(prefer_hid(Mode::Auto, sdl), !sdl);
             assert_eq!(prefer_hid(Mode::Both, sdl), !sdl);
         }
+    }
+
+    #[test]
+    fn steam_touchpad_click_is_consumed_only_when_extended_mapper_is_enabled() {
+        assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, false));
+        assert!(!raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, true));
+        assert!(raw_button_is_forwarded(4, true));
     }
 
     #[test]
