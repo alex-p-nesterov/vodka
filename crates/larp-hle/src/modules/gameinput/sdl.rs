@@ -221,6 +221,9 @@ macro_rules! api {
             /// SDL 3.6.0+ routes short Triton haptic reports through its
             /// already-open HIDAPI device. Older SDL builds use the raw fallback.
             send_gamepad_effect: Option<unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>,
+            gamepad_has_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
+            get_gamepad_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
+            short_haptic_reports: bool,
         }
 
         impl Api {
@@ -257,6 +260,20 @@ macro_rules! api {
                         std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>(f)
                     }
                 });
+                let gamepad_has_capsense = find(c"SDL_GamepadHasCapSense").ok().map(|f| {
+                    // SAFETY: SDL 3.6.0 declares (SDL_Gamepad *, SDL_GamepadCapSenseType).
+                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, c_int) -> bool>(f) }
+                });
+                let get_gamepad_capsense = find(c"SDL_GetGamepadCapSense").ok().map(|f| {
+                    // SAFETY: SDL 3.6.0 declares (SDL_Gamepad *, SDL_GamepadCapSenseType).
+                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, c_int) -> bool>(f) }
+                });
+                let version = {
+                    let f = find(c"SDL_GetVersion")?;
+                    // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
+                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn() -> c_int>(f)() }
+                };
+                let short_haptic_reports = version >= 3_006_000 && send_gamepad_effect.is_some();
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
@@ -265,6 +282,9 @@ macro_rules! api {
                     },)*
                     hid,
                     send_gamepad_effect,
+                    gamepad_has_capsense,
+                    get_gamepad_capsense,
+                    short_haptic_reports,
                 })
             }
         }
@@ -391,7 +411,8 @@ impl Api {
         // SDL 3.6.0+ accepts the short 0x82 report through the gamepad
         // driver's own HIDAPI handle. Keep raw HIDAPI as a compatibility
         // fallback for SDL 3.4.x, which rejects short Triton reports.
-        if let Some(send) = self.send_gamepad_effect {
+        if self.short_haptic_reports {
+            let Some(send) = self.send_gamepad_effect else { return Err(-1) };
             // SAFETY: the live gamepad belongs to this SDL-owning thread and
             // the report is the fixed-size 0x82 payload built above.
             return if unsafe { send(gamepad, report.as_ptr().cast(), report.len() as c_int) } {
@@ -477,6 +498,19 @@ impl Api {
         samples
     }
 
+    /// Read the right-stick capacitive touch without relying on MISC4,
+    /// whose meaning changes to right-trigger click in SDL 3.6.0.
+    fn right_stick_touch(&self, gamepad: Gamepad) -> bool {
+        const SDL_GAMEPAD_CAPSENSE_RIGHT_STICK: c_int = 1;
+        if let (Some(has), Some(get)) = (self.gamepad_has_capsense, self.get_gamepad_capsense) {
+            // SAFETY: the live gamepad belongs to this SDL-owning thread.
+            return unsafe { has(gamepad, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK)
+                && get(gamepad, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK) };
+        }
+        // SDL 3.4.x exposes right-stick touch as MISC4.
+        unsafe { (self.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC4) }
+    }
+
     /// The current extended state of an opened Steam Controller.
     fn steam_input(&self, gamepad: Gamepad, gyro: Option<([f32; 3], u64)>) -> super::steam::Input {
         let left = self.touchpad(gamepad, 0);
@@ -492,7 +526,7 @@ impl Api {
             left,
             right,
             left_click: button(SDL_GAMEPAD_BUTTON_TOUCHPAD),
-            right_stick_touch: button(SDL_GAMEPAD_BUTTON_MISC4),
+            right_stick_touch: self.right_stick_touch(gamepad),
             gyro: gyro_data,
             gyro_valid,
             gyro_timestamp_ns,
