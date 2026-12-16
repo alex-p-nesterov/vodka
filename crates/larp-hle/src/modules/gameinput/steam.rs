@@ -88,6 +88,8 @@ pub(super) struct Settings {
     pub(super) haptic_intensity_percent: i16,
     left_haptics_enabled: bool,
     right_haptics_enabled: bool,
+    pub grip_rumble_enabled: bool,
+    pub grip_rumble_intensity_percent: i16,
     gyro_enabled: bool,
     gyro_sensitivity: f32,
     gyro_deadzone: f32,
@@ -95,6 +97,10 @@ pub(super) struct Settings {
     gyro_invert_y: bool,
     gyro_on_right_pad: bool,
     gyro_on_right_stick: bool,
+    gyro_on_left_stick: bool,
+    gyro_on_left_grip: bool,
+    gyro_on_right_grip: bool,
+    shake_action: PaddleAction,
     paddles: [PaddleAction; 4],
 }
 
@@ -119,6 +125,8 @@ impl Settings {
             haptic_intensity_percent: env_float("LARP_STEAM_HAPTIC_INTENSITY", 10.0, -10.0, 100.0).round() as i16,
             left_haptics_enabled: env_bool("LARP_STEAM_LEFT_HAPTICS", true),
             right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
+            grip_rumble_enabled: env_bool("LARP_STEAM_GRIP_RUMBLE", true),
+            grip_rumble_intensity_percent: env_float("LARP_STEAM_GRIP_RUMBLE_INTENSITY", 100.0, 0.0, 200.0).round() as i16,
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
             gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 1.0, 0.05, 5.0),
             gyro_deadzone: env_float("LARP_STEAM_GYRO_DEADZONE", 0.025, 0.0, 0.5),
@@ -126,6 +134,10 @@ impl Settings {
             gyro_invert_y: env_bool("LARP_STEAM_GYRO_INVERT_Y", false),
             gyro_on_right_pad: env_bool("LARP_STEAM_GYRO_RIGHT_PAD", true),
             gyro_on_right_stick: env_bool("LARP_STEAM_GYRO_RIGHT_STICK", true),
+            gyro_on_left_stick: env_bool("LARP_STEAM_GYRO_LEFT_STICK", false),
+            gyro_on_left_grip: env_bool("LARP_STEAM_GYRO_LEFT_GRIP", false),
+            gyro_on_right_grip: env_bool("LARP_STEAM_GYRO_RIGHT_GRIP", false),
+            shake_action: PaddleAction::parse(env_string("LARP_STEAM_SHAKE_ACTION")),
             paddles: [
                 PaddleAction::parse(env_string("LARP_STEAM_PADDLE_LEFT_TOP")),
                 PaddleAction::parse(env_string("LARP_STEAM_PADDLE_LEFT_BOTTOM")),
@@ -142,6 +154,17 @@ impl Settings {
     pub fn haptics_enabled(&self) -> bool {
         self.enabled && self.haptics_enabled
             && (self.left_haptics_enabled || self.right_haptics_enabled)
+    }
+
+    /// SDL's low/high rumble channels map to Triton's left/right 0x80 lanes.
+    /// Keep this gain separate from trackpad command intensity.
+    pub fn grip_rumble_speeds(&self, low: u16, high: u16) -> (u16, u16) {
+        if !self.grip_rumble_enabled {
+            return (0, 0);
+        }
+        let scale = f32::from(self.grip_rumble_intensity_percent.clamp(0, 200)) / 100.0;
+        let apply = |value: u16| (f32::from(value) * scale).round().clamp(0.0, 65535.0) as u16;
+        (apply(low), apply(high))
     }
 }
 
@@ -181,11 +204,18 @@ pub(super) struct Input {
     pub left: Touch,
     pub right: Touch,
     pub left_click: bool,
+    pub left_stick_touch: bool,
     pub right_stick_touch: bool,
+    pub left_grip_touch: bool,
+    pub right_grip_touch: bool,
     /// SDL reports radians per second in the controller's sensor axes.
     pub gyro: [f32; 3],
     pub gyro_valid: bool,
     pub gyro_timestamp_ns: u64,
+    /// SDL reports acceleration in metres per second squared.
+    pub accelerometer: [f32; 3],
+    pub accelerometer_valid: bool,
+    pub accelerometer_timestamp_ns: u64,
     /// Left upper, left lower, right upper, right lower.
     pub paddles: [bool; 4],
 }
@@ -288,6 +318,10 @@ pub(super) struct Processor {
     tick: u64,
     mouse_fraction: [f32; 2],
     last_gyro_sample_ns: Option<u64>,
+    last_accel_sample_ns: Option<u64>,
+    accel_gravity: Option<[f32; 3]>,
+    shake_until_tick: u64,
+    shake_cooldown_until_tick: u64,
 }
 
 impl Processor {
@@ -303,6 +337,13 @@ impl Processor {
                 continue;
             }
             match action {
+                PaddleAction::None => {}
+                PaddleAction::Gyro => gyro_paddle = true,
+                PaddleAction::Button(button) => pad.buttons |= button,
+            }
+        }
+        if settings.shake_action != PaddleAction::None && self.update_shake(input) {
+            match settings.shake_action {
                 PaddleAction::None => {}
                 PaddleAction::Gyro => gyro_paddle = true,
                 PaddleAction::Button(button) => pad.buttons |= button,
@@ -428,6 +469,9 @@ impl Processor {
         let gyro_active = settings.gyro_enabled
             && ((settings.gyro_on_right_pad && input.right.down)
                 || (settings.gyro_on_right_stick && input.right_stick_touch)
+                || (settings.gyro_on_left_stick && input.left_stick_touch)
+                || (settings.gyro_on_left_grip && input.left_grip_touch)
+                || (settings.gyro_on_right_grip && input.right_grip_touch)
                 || gyro_paddle);
         let gyro = self.gyro_delta(input, gyro_active, settings);
         mouse[0] += gyro[0];
@@ -443,6 +487,49 @@ impl Processor {
     fn left_analog_reset(&mut self) {
         self.left_touching = false;
         self.left_origin = [0.0; 2];
+    }
+
+    /// Detect a deliberate shake from high-pass acceleration. The gravity
+    /// estimate follows slow orientation changes; a short cooldown prevents
+    /// one physical shake from producing a burst of repeated button presses.
+    fn update_shake(&mut self, input: Input) -> bool {
+        if !input.accelerometer_valid
+            || input.accelerometer_timestamp_ns == 0
+            || input.accelerometer.iter().any(|value| !value.is_finite())
+        {
+            return self.tick <= self.shake_until_tick;
+        }
+        if self.last_accel_sample_ns.is_some_and(|last| input.accelerometer_timestamp_ns <= last) {
+            return self.tick <= self.shake_until_tick;
+        }
+
+        let previous_timestamp = self.last_accel_sample_ns.replace(input.accelerometer_timestamp_ns);
+        let sample = input.accelerometer;
+        let Some(mut gravity) = self.accel_gravity else {
+            self.accel_gravity = Some(sample);
+            return false;
+        };
+        let dt = previous_timestamp
+            .map(|last| (input.accelerometer_timestamp_ns - last) as f32 / 1_000_000_000.0)
+            .unwrap_or(0.01)
+            .clamp(0.001, 0.1);
+        let alpha = dt / (0.5 + dt);
+        for axis in 0..3 {
+            gravity[axis] += (sample[axis] - gravity[axis]) * alpha;
+        }
+        self.accel_gravity = Some(gravity);
+
+        let dynamic = [
+            sample[0] - gravity[0],
+            sample[1] - gravity[1],
+            sample[2] - gravity[2],
+        ];
+        let magnitude = (dynamic[0] * dynamic[0] + dynamic[1] * dynamic[1] + dynamic[2] * dynamic[2]).sqrt();
+        if magnitude >= 8.0 && self.tick >= self.shake_cooldown_until_tick {
+            self.shake_until_tick = self.tick.saturating_add(80);
+            self.shake_cooldown_until_tick = self.tick.saturating_add(400);
+        }
+        self.tick <= self.shake_until_tick
     }
 
     fn gyro_delta(&mut self, input: Input, active: bool, settings: Settings) -> [f32; 2] {
@@ -584,6 +671,12 @@ mod tests {
             gyro_invert_y: false,
             gyro_on_right_pad: true,
             gyro_on_right_stick: true,
+            gyro_on_left_stick: false,
+            gyro_on_left_grip: false,
+            gyro_on_right_grip: false,
+            shake_action: PaddleAction::None,
+            grip_rumble_enabled: true,
+            grip_rumble_intensity_percent: 100,
             paddles: [PaddleAction::None; 4],
         }
     }
