@@ -49,6 +49,19 @@ enum LeftAlgorithm {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HapticReportKind { Command, Pulse, LfoTone, LogSweep, Script }
+impl HapticReportKind {
+    fn from_env() -> Self {
+        match env_string("LARP_STEAM_HAPTIC_REPORT").as_deref().map(str::trim) {
+            Some("pulse") => Self::Pulse,
+            Some("tone") => Self::LfoTone,
+            Some("sweep") => Self::LogSweep,
+            Some("script") => Self::Script,
+            _ => Self::Command,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaddleAction {
     None,
     Gyro,
@@ -90,6 +103,8 @@ pub(super) struct Settings {
     right_haptics_enabled: bool,
     pub grip_rumble_enabled: bool,
     pub grip_rumble_intensity_percent: i16,
+    pub haptic_report: HapticReportKind,
+    pub haptic_script_id: u8,
     gyro_enabled: bool,
     gyro_sensitivity: f32,
     gyro_deadzone: f32,
@@ -127,6 +142,8 @@ impl Settings {
             right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
             grip_rumble_enabled: env_bool("LARP_STEAM_GRIP_RUMBLE", true),
             grip_rumble_intensity_percent: env_float("LARP_STEAM_GRIP_RUMBLE_INTENSITY", 100.0, 0.0, 200.0).round() as i16,
+            haptic_report: HapticReportKind::from_env(),
+            haptic_script_id: env_string("LARP_STEAM_HAPTIC_SCRIPT").and_then(|v| v.trim().parse::<u8>().ok()).filter(|v| (1..=16).contains(v)).unwrap_or(3),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
             gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 1.0, 0.05, 5.0),
             gyro_deadzone: env_float("LARP_STEAM_GYRO_DEADZONE", 0.025, 0.0, 0.5),
@@ -154,6 +171,10 @@ impl Settings {
     pub fn haptics_enabled(&self) -> bool {
         self.enabled && self.haptics_enabled
             && (self.left_haptics_enabled || self.right_haptics_enabled)
+    }
+
+    pub fn accelerometer_enabled(&self) -> bool {
+        self.enabled && self.shake_action != PaddleAction::None
     }
 
     /// SDL's low/high rumble channels map to Triton's left/right 0x80 lanes.
@@ -677,6 +698,8 @@ mod tests {
             shake_action: PaddleAction::None,
             grip_rumble_enabled: true,
             grip_rumble_intensity_percent: 100,
+            haptic_report: HapticReportKind::Command,
+            haptic_script_id: 3,
             paddles: [PaddleAction::None; 4],
         }
     }
@@ -691,6 +714,44 @@ mod tests {
             left_click: click,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn grip_rumble_is_scaled_independently_and_can_be_disabled() {
+        let mut s = settings();
+        assert_eq!(s.grip_rumble_speeds(12_000, 30_000), (12_000, 30_000));
+        s.grip_rumble_intensity_percent = 50;
+        assert_eq!(s.grip_rumble_speeds(12_000, 30_000), (6_000, 15_000));
+        s.grip_rumble_intensity_percent = 200;
+        assert_eq!(s.grip_rumble_speeds(40_000, 40_000), (65_535, 65_535));
+        s.grip_rumble_enabled = false;
+        assert_eq!(s.grip_rumble_speeds(12_000, 30_000), (0, 0));
+    }
+
+    #[test]
+    fn shake_action_uses_accelerometer_high_pass_and_cooldown() {
+        let mut s = settings();
+        s.shake_action = PaddleAction::Button(A);
+        let mut processor = Processor::default();
+        let baseline = Input { accelerometer: [0.0, 9.8, 0.0], accelerometer_valid: true, accelerometer_timestamp_ns: 1_000_000, ..Default::default() };
+        assert_eq!(processor.update(baseline, PadState::default(), s).pad.buttons, 0);
+        let shake = Input { accelerometer: [12.0, 9.8, 0.0], accelerometer_valid: true, accelerometer_timestamp_ns: 11_000_000, ..Default::default() };
+        assert_eq!(processor.update(shake, PadState::default(), s).pad.buttons, A);
+        let repeated = Input { accelerometer: [12.0, 9.8, 0.0], accelerometer_valid: true, accelerometer_timestamp_ns: 21_000_000, ..Default::default() };
+        assert_eq!(processor.update(repeated, PadState::default(), s).pad.buttons, A);
+    }
+
+    #[test]
+    fn left_grip_touch_can_gate_gyro_independently() {
+        let mut s = settings();
+        s.gyro_on_right_pad = false;
+        s.gyro_on_right_stick = false;
+        s.gyro_on_left_grip = true;
+        let mut processor = Processor::default();
+        let baseline = Input { left_grip_touch: true, gyro: [0.0, 1.0, 0.0], gyro_valid: true, gyro_timestamp_ns: 1_000_000, ..Default::default() };
+        assert_eq!(processor.update(baseline, PadState::default(), s).mouse_delta, [0, 0]);
+        let moved = Input { left_grip_touch: true, gyro: [0.0, 1.0, 0.0], gyro_valid: true, gyro_timestamp_ns: 11_000_000, ..Default::default() };
+        assert_ne!(processor.update(moved, PadState::default(), s).mouse_delta[0], 0);
     }
 
     #[test]
