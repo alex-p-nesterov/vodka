@@ -905,7 +905,7 @@ mod tests {
         assert_eq!(activated.mouse_delta, [0, 0]);
         input.gyro_timestamp_ns = 9_000_000;
         let moved = processor.update(input, PadState::default(), s);
-        assert!(moved.mouse_delta[0] > 0);
+        assert!(moved.mouse_delta[0] < 0, "positive Triton yaw follows the corrected negative camera direction");
         let repeated = processor.update(input, PadState::default(), s);
         assert_eq!(repeated.mouse_delta, [0, 0]);
         input.right_stick_touch = false;
@@ -934,7 +934,7 @@ mod tests {
         input.paddles[0] = true;
         input.gyro_timestamp_ns = 5_000_000;
         let second = processor.update(input, PadState::default(), s);
-        assert!(second.mouse_delta[0] > 0);
+        assert!(second.mouse_delta[0] < 0, "positive Triton yaw follows the corrected negative camera direction");
     }
 
     #[test]
@@ -957,7 +957,7 @@ mod tests {
         assert_eq!(first.mouse_delta, [0, 0]);
         input.gyro_timestamp_ns = 5_000_000;
         let next = processor.update(input, PadState::default(), s);
-        assert!(next.mouse_delta[0] > 0);
+        assert!(next.mouse_delta[0] < 0, "positive Triton yaw follows the corrected negative camera direction");
     }
 
     #[test]
