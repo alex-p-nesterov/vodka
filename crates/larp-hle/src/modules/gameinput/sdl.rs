@@ -173,6 +173,12 @@ type Export = unsafe extern "system" fn() -> isize;
 const TRITON_HAPTIC_COMMAND_REPORT_ID: u8 = 0x82;
 const TRITON_HAPTIC_COMMAND_REPORT_LEN: usize = 4;
 
+const SDL_VERSION_3_6_0: c_int = 3_006_000;
+
+fn supports_short_triton_haptics(version: c_int, has_send_gamepad_effect: bool) -> bool {
+    version >= SDL_VERSION_3_6_0 && has_send_gamepad_effect
+}
+
 /// The 0x82 command report uses zero-based trackpad indexes, not the 1/2
 /// side mask used by other Triton messages (for example the feature report).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,7 +279,7 @@ macro_rules! api {
                     // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
                     unsafe { std::mem::transmute::<Export, unsafe extern "C" fn() -> c_int>(f)() }
                 };
-                let short_haptic_reports = version >= 3_006_000 && send_gamepad_effect.is_some();
+                let short_haptic_reports = supports_short_triton_haptics(version, send_gamepad_effect.is_some());
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
@@ -1176,6 +1182,28 @@ mod tests {
             data,
             sensor_timestamp: timestamp,
         }
+    }
+
+    #[test]
+    fn short_triton_haptics_are_enabled_only_for_sdl_3_6_or_newer() {
+        assert!(!supports_short_triton_haptics(3_004_020, true));
+        assert!(!supports_short_triton_haptics(3_006_000, false));
+        assert!(supports_short_triton_haptics(3_006_000, true));
+        assert!(supports_short_triton_haptics(3_007_000, true));
+    }
+
+    #[test]
+    fn trackpad_haptic_report_has_expected_wire_layout() {
+        let left = encode_trackpad_haptic(
+            TritonTrackpadSide::Left,
+            super::super::steam::HapticEffect { command: 0x01, gain_db: -3 },
+        );
+        let right = encode_trackpad_haptic(
+            TritonTrackpadSide::Right,
+            super::super::steam::HapticEffect { command: 0x02, gain_db: -14 },
+        );
+        assert_eq!(left, [0x82, 0, 0x01, (-3_i8) as u8]);
+        assert_eq!(right, [0x82, 1, 0x02, (-14_i8) as u8]);
     }
 
     #[test]
