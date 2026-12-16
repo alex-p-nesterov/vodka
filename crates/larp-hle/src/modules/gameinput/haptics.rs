@@ -414,6 +414,7 @@ pub(super) fn set_live_mode(mode: &str) -> bool {
             if let Some(ring) = lock().as_mut() {
                 ring.clear();
             }
+            super::steam::clear_pcm_samples();
         }
         HapticsSetting::ForceOn => {
             LIVE_DISABLED.store(false, Ordering::Release);
@@ -436,6 +437,7 @@ pub(super) fn set_live_mode(mode: &str) -> bool {
                 if let Some(ring) = lock().as_mut() {
                     ring.clear();
                 }
+                super::steam::clear_pcm_samples();
             }
         }
     }
