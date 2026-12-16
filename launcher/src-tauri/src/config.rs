@@ -116,6 +116,8 @@ pub struct LaunchOptions {
     pub steam_controller: bool,
     pub steam_haptics: bool,
     pub steam_haptic_intensity: i16,
+    pub steam_grip_rumble: bool,
+    pub steam_grip_rumble_intensity: i16,
     pub steam_left_enabled: bool,
     pub steam_left_mode: String,
     pub steam_left_algorithm: String,
@@ -130,6 +132,10 @@ pub struct LaunchOptions {
     pub steam_gyro_invert_y: bool,
     pub steam_gyro_right_pad: bool,
     pub steam_gyro_right_stick: bool,
+    pub steam_gyro_left_stick: bool,
+    pub steam_gyro_left_grip: bool,
+    pub steam_gyro_right_grip: bool,
+    pub steam_shake_action: String,
     pub steam_paddle_left_top: String,
     pub steam_paddle_left_bottom: String,
     pub steam_paddle_right_top: String,
@@ -177,6 +183,8 @@ impl Default for LaunchOptions {
             steam_controller: false,
             steam_haptics: true,
             steam_haptic_intensity: 10,
+            steam_grip_rumble: true,
+            steam_grip_rumble_intensity: 100,
             steam_left_enabled: true,
             steam_left_mode: "dpad".into(),
             steam_left_algorithm: "hybrid".into(),
@@ -191,6 +199,10 @@ impl Default for LaunchOptions {
             steam_gyro_invert_y: false,
             steam_gyro_right_pad: true,
             steam_gyro_right_stick: true,
+            steam_gyro_left_stick: false,
+            steam_gyro_left_grip: false,
+            steam_gyro_right_grip: false,
+            steam_shake_action: "none".into(),
             steam_paddle_left_top: "none".into(),
             steam_paddle_left_bottom: "none".into(),
             steam_paddle_right_top: "none".into(),
@@ -423,6 +435,10 @@ impl Config {
                 && (0.0..=0.5).contains(&options.steam_gyro_deadzone),
             "Steam gyro dead zone must be between 0 and 0.5"
         );
+        ensure!((0..=200).contains(&options.steam_grip_rumble_intensity),
+            "Steam grip rumble intensity must be between 0 and 200");
+        ensure!(matches!(options.steam_shake_action.as_str(), "none" | "gyro" | "a" | "b" | "x" | "y" | "lb" | "rb" | "view" | "menu" | "ls" | "rs"),
+            "Choose a supported Steam Controller shake action");
         for action in [
             options.steam_paddle_left_top.as_str(),
             options.steam_paddle_left_bottom.as_str(),
