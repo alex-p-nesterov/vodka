@@ -1655,7 +1655,7 @@ mod tests {
         usb.ingest(&vec![[0.5, -0.5]; 90]);
         assert_eq!(usb.pending.len(), 15);
         let mut puck = TritonPcmState::new(true);
-        puck.ingest(&vec![[0.5, -0.5]; 372]);
+        puck.ingest(&vec![[0.5, -0.5]; 186]);
         assert_eq!(puck.pending.len(), 31);
     }
 
