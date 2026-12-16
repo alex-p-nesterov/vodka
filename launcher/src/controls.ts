@@ -192,6 +192,20 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'steamGripRumble',
+    label: 'Grip Rumble',
+    description: 'Enable the controller grip motors independently of trackpad haptic feedback.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGripRumbleIntensity',
+    label: 'Grip Rumble Intensity',
+    description: 'Scale the game rumble signal sent to the internal grip motors.',
+    control: 'integer',
+    min: 0,
+    max: 200,
+  },
+  {
     key: 'steamLeftEnabled',
     label: 'Enable Left Touchpad',
     description: 'Disable only the left trackpad mapper; the right pad and gyro remain independent.',
@@ -286,6 +300,31 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'Gyro on Right Stick Touch',
     description: 'Enable gyro while the right stick capacitive surface is touched.',
     control: 'toggle',
+  },
+  {
+    key: 'steamGyroLeftStick',
+    label: 'Gyro on Left Stick Touch',
+    description: 'Enable gyro while the left stick capacitive surface is touched.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGyroLeftGrip',
+    label: 'Gyro on Left Grip',
+    description: 'Enable gyro while the left grip capacitive sensor is active.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamGyroRightGrip',
+    label: 'Gyro on Right Grip',
+    description: 'Enable gyro while the right grip capacitive sensor is active.',
+    control: 'toggle',
+  },
+  {
+    key: 'steamShakeAction',
+    label: 'Accelerometer Shake Action',
+    description: 'Optional action triggered by a deliberate controller shake. Disabled by default.',
+    control: 'select',
+    choices: [['none', 'Off'], ['gyro', 'Gyro while shaking'], ['a', 'A'], ['b', 'B'], ['x', 'X'], ['y', 'Y'], ['lb', 'Left Shoulder'], ['rb', 'Right Shoulder'], ['view', 'View'], ['menu', 'Menu'], ['ls', 'Left Stick Click'], ['rs', 'Right Stick Click']],
   },
   {
     key: 'steamPaddleLeftTop',
