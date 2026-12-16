@@ -947,7 +947,7 @@ impl Thread<'_> {
             let raw = Raw::read(&self.api, gamepad, steam_mapper_enabled);
             let state = raw.state();
             let haptics = if is_steam && self.steam_settings.haptics_enabled()
-                && self.api.send_gamepad_effect.is_none()
+                && !self.api.short_haptic_reports
             {
                 let handle = self.api.open_haptics(id);
                 if handle.is_none() {
@@ -1037,7 +1037,7 @@ impl Thread<'_> {
                 if output.mouse_delta != [0, 0] {
                     crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
                 }
-                if pad.haptics.is_some() || self.api.send_gamepad_effect.is_some() {
+                if pad.haptics.is_some() || self.api.short_haptic_reports {
                     for (side, effect) in [
                         (TritonTrackpadSide::Left, output.haptics.left),
                         (TritonTrackpadSide::Right, output.haptics.right),
