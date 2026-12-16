@@ -36,7 +36,7 @@ static PCM_CONSUMER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PCM_INPUT: Mutex<VecDeque<[f32; 2]>> = Mutex::new(VecDeque::new());
 
 pub(super) fn pcm_bridge_requested() -> bool {
-    *PCM_BRIDGE_REQUESTED
+    enabled() && *PCM_BRIDGE_REQUESTED
 }
 
 /// The SDL thread owns the PCM sink. The mixer hook only submits while a sink
