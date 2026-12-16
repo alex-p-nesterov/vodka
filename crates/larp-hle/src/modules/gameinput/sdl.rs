@@ -218,6 +218,9 @@ macro_rules! api {
         struct Api {
             $($field: $ty,)*
             hid: Option<HidApi>,
+            /// SDL 3.6.0+ routes short Triton haptic reports through its
+            /// already-open HIDAPI device. Older SDL builds use the raw fallback.
+            send_gamepad_effect: Option<unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>,
         }
 
         impl Api {
@@ -248,6 +251,12 @@ macro_rules! api {
                         },
                     })
                 })();
+                let send_gamepad_effect = find(c"SDL_SendGamepadEffect").ok().map(|f| {
+                    // SAFETY: SDL 3 declares SDL_SendGamepadEffect(Gamepad, const void *, int).
+                    unsafe {
+                        std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>(f)
+                    }
+                });
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
@@ -255,6 +264,7 @@ macro_rules! api {
                         unsafe { std::mem::transmute::<Export, $ty>(f) }
                     },)*
                     hid,
+                    send_gamepad_effect,
                 })
             }
         }
@@ -372,18 +382,30 @@ impl Api {
     /// Only typed effects emitted by the Steam mapper can reach this writer.
     fn write_trackpad_haptic(
         &self,
-        handle: HidDevice,
+        gamepad: Gamepad,
+        handle: Option<HidDevice>,
         side: TritonTrackpadSide,
         effect: super::steam::HapticEffect,
     ) -> Result<usize, c_int> {
-        let Some(hid) = self.hid else {
+        let report = encode_trackpad_haptic(side, effect);
+        // SDL 3.6.0+ accepts the short 0x82 report through the gamepad
+        // driver's own HIDAPI handle. Keep raw HIDAPI as a compatibility
+        // fallback for SDL 3.4.x, which rejects short Triton reports.
+        if let Some(send) = self.send_gamepad_effect {
+            // SAFETY: the live gamepad belongs to this SDL-owning thread and
+            // the report is the fixed-size 0x82 payload built above.
+            return if unsafe { send(gamepad, report.as_ptr().cast(), report.len() as c_int) } {
+                Ok(report.len())
+            } else {
+                Err(-1)
+            };
+        }
+        let (Some(hid), Some(handle)) = (self.hid, handle) else {
             return Err(-1);
         };
-        let report = encode_trackpad_haptic(side, effect);
         // Windows HIDAPI pads short output reports to the descriptor's
         // maximum output-report length. A successful write can therefore
-        // return more than this four-byte command; only short/failed writes
-        // are errors.
+        // return more than this four-byte command.
         // SAFETY: an open HIDAPI handle and the fixed-size Triton report.
         let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
         if hid_write_succeeded(written, report.len()) {
@@ -890,7 +912,9 @@ impl Thread<'_> {
             let steam_mapper_enabled = is_steam && self.steam_settings.enabled;
             let raw = Raw::read(&self.api, gamepad, steam_mapper_enabled);
             let state = raw.state();
-            let haptics = if is_steam && self.steam_settings.haptics_enabled() {
+            let haptics = if is_steam && self.steam_settings.haptics_enabled()
+                && self.api.send_gamepad_effect.is_none()
+            {
                 let handle = self.api.open_haptics(id);
                 if handle.is_none() {
                     tracing::warn!(slot, "Steam Controller trackpad haptics unavailable: SDL HIDAPI output handle could not be opened");
@@ -979,7 +1003,7 @@ impl Thread<'_> {
                 if output.mouse_delta != [0, 0] {
                     crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
                 }
-                if let (Some(handle), Some(_)) = (pad.haptics, self.api.hid) {
+                if pad.haptics.is_some() || self.api.send_gamepad_effect.is_some() {
                     for (side, effect) in [
                         (TritonTrackpadSide::Left, output.haptics.left),
                         (TritonTrackpadSide::Right, output.haptics.right),
@@ -988,7 +1012,7 @@ impl Thread<'_> {
                             continue;
                         };
                         let effect = effect.with_intensity(steam.settings.haptic_intensity_percent);
-                        match self.api.write_trackpad_haptic(handle, side, effect) {
+                        match self.api.write_trackpad_haptic(pad.gamepad, pad.haptics, side, effect) {
                             Ok(_) => {
                                 if pad.haptics_write_warned {
                                     tracing::info!(slot, "Steam Controller trackpad haptic HID writes resumed");
