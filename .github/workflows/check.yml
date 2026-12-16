@@ -1,6 +1,9 @@
 name: Windows checks
 
 on:
+  push:
+    branches:
+      - release/0.7.6-steam-controller
   pull_request:
     paths-ignore:
       - '**/*.md'
