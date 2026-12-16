@@ -1218,6 +1218,9 @@ impl Thread<'_> {
             } else {
                 None
             };
+            if is_steam && self.steam_settings.pcm_bridge_enabled() && haptics.is_none() {
+                tracing::warn!(slot, "Steam Controller PCM bridge unavailable: raw HIDAPI output handle could not be opened");
+            }
             let steam = if steam_mapper_enabled {
                 let wants_gyro = self.steam_settings.gyro_enabled();
                 let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
