@@ -68,6 +68,28 @@ The runtime manager's side-by-side package and selector can be completed once
 the binary provenance and hash are available. This is a deliberate integrity
 gate, not a reason to bypass runtime verification.
 
+
+## CI verification snapshot — 2026-12-16
+
+Workflow [#70](https://github.com/alex-p-nesterov/vodka/actions/runs/49846729323)
+ran against commit `a6af30bc0d607cb661555627b324698e65acfaf0` on
+`feature/steam-haptics-sdl-3.6.0` and completed with **failure**.
+
+The independent HLE input-mapper step passed. Packaging, launcher setup,
+offline issue-attachment handling and pnpm setup also passed. The combined
+runtime/launcher step failed in two `larp-gpu` NGX compatibility tests:
+
+- `dlss::nr::runtime::tests::missing_or_tampered_compatibility_gives_f10_guidance`
+- `dlss::nr::runtime::tests::ordinary_local_model_is_pinned_and_still_requires_a_signature`
+
+The logged failures concern NGX model-folder/hash compatibility and Windows
+runner paths. They are outside the Steam Controller mapper, but they remain
+real failures in the required full workflow. Do not mark CI as passing until
+they are resolved and a new full Windows run is green.
+
+This CI result is separate from the outstanding physical USB/Puck validation
+below. No controller hardware result is implied by the workflow.
+
 ## Hardware validation — required before release consideration
 
 All items below require the owner's physical Steam Controller hardware.
