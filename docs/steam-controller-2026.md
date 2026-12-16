@@ -1,5 +1,7 @@
 # Steam Controller (2026)
 
+> Haptics implementation audit and future-work plan (including grip rumble): [Steam Controller haptics — trackpads and grips](steam-controller-haptics-roadmap.md).
+
 This is an experimental Windows-first input path for Valve's 2026 Steam Controller (Triton), including the USB Puck receiver. It is implemented as an optional mapper on top of VODKA's existing SDL3 gamepad polling thread. It does not add Steamworks, Steam Input, or a second gamepad polling service.
 
 ## Runtime requirements and pairing
