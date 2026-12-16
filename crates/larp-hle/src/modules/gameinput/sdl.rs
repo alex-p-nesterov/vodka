@@ -831,8 +831,7 @@ enum TritonPcmPhase {
 }
 
 /// Experimental DualSense PadHaptics -> Triton internal-motor PCM sink.
-/// USB uses 8 kHz signed 16-bit; the Puck uses 4 kHz G.711 mu-law to leave
-/// bandwidth for its slower wireless interrupt endpoint.
+/// USB uses 8 kHz signed 16-bit; the Puck uses 8 kHz G.711 mu-law.
 struct TritonPcmState {
     mode: u8,
     downsample: usize,
@@ -849,10 +848,10 @@ struct TritonPcmState {
 impl TritonPcmState {
     fn new(puck: bool) -> Self {
         Self {
-            mode: if puck { 9 } else { 0 },
-            downsample: if puck { 12 } else { 6 },
+            mode: if puck { 8 } else { 0 },
+            downsample: 6,
             frames_per_packet: if puck { 31 } else { 15 },
-            packet_period: if puck { Duration::from_micros(7_750) } else { Duration::from_micros(1_875) },
+            packet_period: if puck { Duration::from_micros(3_875) } else { Duration::from_micros(1_875) },
             sums: [0.0; 2],
             decimation_count: 0,
             pending: VecDeque::with_capacity(320),
