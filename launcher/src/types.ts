@@ -73,6 +73,7 @@ export interface LaunchOptions {
   steamHapticIntensity: number
   steamGripRumble: boolean
   steamGripRumbleIntensity: number
+  steamPcmBridge: boolean
   steamLeftEnabled: boolean
   steamLeftMode: 'dpad' | 'analog'
   steamLeftAlgorithm: 'hybrid' | 'absolute'
