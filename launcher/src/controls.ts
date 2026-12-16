@@ -166,6 +166,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'steamHaptics',
+    label: 'Steam Controller Trackpad Haptics',
+    description: 'Enable click and movement feedback on both trackpads. Physical output is still experimental.',
+    control: 'toggle',
+  },
+  {
     key: 'steamLeftEnabled',
     label: 'Enable Left Touchpad',
     description: 'Disable only the left trackpad mapper; the right pad and gyro remain independent.',
@@ -624,7 +630,7 @@ export const hdrSliderFields: string[] = ['hdr_peak_brightness', 'hdr_black_leve
 export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
 
 export const steamControllerFields: string[] = [
-  'steamController', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
+  'steamController', 'steamHaptics', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
   'steamRightEnabled', 'steamRightSensitivity', 'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
   'steamGyroInvertX', 'steamGyroInvertY', 'steamGyroRightPad', 'steamGyroRightStick',
   'steamPaddleLeftTop', 'steamPaddleLeftBottom', 'steamPaddleRightTop', 'steamPaddleRightBottom',

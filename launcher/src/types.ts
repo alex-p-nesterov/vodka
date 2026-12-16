@@ -69,6 +69,7 @@ export interface LaunchOptions {
   dsLightbar: string
   dsHaptics: boolean
   steamController: boolean
+  steamHaptics: boolean
   steamLeftEnabled: boolean
   steamLeftMode: 'dpad' | 'analog'
   steamLeftAlgorithm: 'hybrid' | 'absolute'

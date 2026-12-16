@@ -23,8 +23,8 @@ const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
 const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
-/// Until physical USB/Puck output is verified, haptics require explicit opt-in.
-const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
+/// Enabled by default; the launcher exposes a switch to disable trackpad feedback.
+const HAPTICS_ENABLED_BY_DEFAULT: bool = true;
 
 pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
@@ -590,9 +590,10 @@ mod tests {
     }
 
     #[test]
-    fn haptics_are_opt_in_until_device_output_is_hardware_verified() {
-        assert!(!parse_bool(None, HAPTICS_ENABLED_BY_DEFAULT));
+    fn haptics_are_enabled_by_default_and_can_be_disabled() {
+        assert!(parse_bool(None, HAPTICS_ENABLED_BY_DEFAULT));
         assert!(!parse_bool(Some("0"), HAPTICS_ENABLED_BY_DEFAULT));
+        assert!(!parse_bool(Some("false"), HAPTICS_ENABLED_BY_DEFAULT));
         assert!(parse_bool(Some("1"), HAPTICS_ENABLED_BY_DEFAULT));
         assert!(parse_bool(Some("true"), HAPTICS_ENABLED_BY_DEFAULT));
     }

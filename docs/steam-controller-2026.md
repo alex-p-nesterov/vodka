@@ -23,7 +23,7 @@ The data path is:
 3. The existing SDL polling thread samples ordinary gamepad buttons and axes, both touchpads, and (when enabled) timestamped gyro events.
 4. `modules/gameinput/steam.rs` converts those samples into VODKA's existing `PadState`, relative camera deltas, and semantic haptic events.
 5. The normal game-input path receives the virtual pad state. Camera deltas are added to the existing relative-look accumulator; they are not sent as operating-system cursor movement.
-6. Haptic events are passed to a separate, optional output path. The Triton `0x82` command report uses zero-based left/right trackpad indexes and corrected gain defaults; output remains experimental and requires USB/Puck hardware verification. See [Trackpad haptics](#trackpad-haptics).
+6. Haptic events are passed to a separate output path. The Triton `0x82` command report uses zero-based left/right trackpad indexes and corrected gain defaults. Trackpad haptics are enabled by default in the launcher, but physical output remains experimental and requires USB/Puck hardware verification. See [Trackpad haptics](#trackpad-haptics).
 
 SDL calls are owned by one polling thread. The thread initializes the gamepad subsystem, pumps its message queue, updates the gamepads, detects connection changes, reads state, and applies pending rumble requests. The Steam mapper itself does not call SDL or access Windows handles. This keeps input translation deterministic and keeps device I/O out of launcher/UI code.
 
@@ -68,7 +68,7 @@ These rules prevent stale samples from being integrated repeatedly and reduce ca
 
 ## Enable and configure
 
-Open **Settings → Controller** in the desktop launcher, enable **Steam Controller 2026**, and apply the settings by starting the game again. The option is off by default, so other controllers keep the existing path.
+Open **Settings → Controller** in the desktop launcher and enable **Steam Controller 2026**. The mapper itself remains off by default, so other controllers keep the existing path. **Steam Controller Trackpad Haptics** is a separate switch in the same section and is on by default. Changes apply when the game next starts.
 
 ### Left touchpad
 
@@ -124,7 +124,7 @@ Global and per-pad runtime flags are available:
 - `LARP_STEAM_LEFT_HAPTICS=0` disables left-pad haptics.
 - `LARP_STEAM_RIGHT_HAPTICS=0` disables right-pad haptics.
 
-These are runtime environment overrides, not separate launcher controls. `LARP_STEAM_HAPTICS` defaults to `0`, so haptics remain off even when the Steam Controller mapper is enabled. Set it to `1` to opt in for diagnostics. The left/right flags default to `1` but only take effect after the global haptics opt-in; none of these flags guarantees physical output.
+`LARP_STEAM_HAPTICS` is managed by the **Steam Controller Trackpad Haptics** launcher switch and defaults to `1` in new and existing launcher configurations. Turn the switch off to disable haptics. The left/right environment flags default to `1` and can still disable an individual side for diagnostics. Enabling haptics does not guarantee physical output.
 
 ### Intended output transport
 
@@ -179,7 +179,7 @@ Until these checks pass, the event-generation policy is implemented, but **physi
 - **The sticks/buttons work but touchpads do not:** check that the runtime SDL3.dll is 3.4.20 or newer and that it includes the Steam Triton HIDAPI driver. A generic older SDL runtime may expose only the standard gamepad mapping.
 - **The gyro is unavailable:** the mapper logs a warning if SDL cannot enable the gyro. Touchpad and button input remain enabled; verify that the controller/Puck firmware exposes the gyro through the SDL sensor API.
 - **Camera input is absent:** test with the game window focused and camera capture active. The right pad/gyro feed the same relative-look path as native mouse input; they do not move the desktop cursor.
-- **Trackpad haptics do not respond:** haptics are experimental and disabled by default. To opt in for diagnostics, set `LARP_STEAM_HAPTICS=1`; the output path still requires physical USB/Puck validation. Check for `Steam Controller trackpad haptics unavailable` (the additional HID handle could not be opened) or `Steam Controller trackpad haptic HID write failed` (the log includes side, command, gain and returned byte count). A failed write retains the handle and retries on a later haptic event. The corrected `0x82` command report uses side `0` for left and `1` for right. A write accepted by Windows is not proof of device-side execution.
+- **Trackpad haptics do not respond:** confirm **Steam Controller 2026** and **Steam Controller Trackpad Haptics** are enabled in launcher Settings → Controller, then restart the game. Haptics are on by default, but physical output remains experimental and still requires USB/Puck validation. Check for `Steam Controller trackpad haptics unavailable` (the additional HID handle could not be opened) or `Steam Controller trackpad haptic HID write failed` (the log includes side, command, gain and returned byte count). A failed write retains the handle and retries on a later haptic event. The corrected `0x82` command report uses side `0` for left and `1` for right. A write accepted by Windows is not proof of device-side execution.
 - **Inputs are duplicated or remapped:** disable Steam Input for VODKA and reconnect the controller before relaunching.
 
 ## Compatibility and verification status

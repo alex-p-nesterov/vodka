@@ -114,6 +114,7 @@ pub struct LaunchOptions {
     pub ds_lightbar: String,
     pub ds_haptics: bool,
     pub steam_controller: bool,
+    pub steam_haptics: bool,
     pub steam_left_enabled: bool,
     pub steam_left_mode: String,
     pub steam_left_algorithm: String,
@@ -173,6 +174,7 @@ impl Default for LaunchOptions {
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
             steam_controller: false,
+            steam_haptics: true,
             steam_left_enabled: true,
             steam_left_mode: "dpad".into(),
             steam_left_algorithm: "hybrid".into(),
@@ -792,12 +794,14 @@ mod tests {
 
         // Missing Steam fields in an old config must not block startup.
         assert!(!config.launch.steam_controller);
+        assert!(config.launch.steam_haptics);
         assert!(config.launch.steam_left_enabled);
         assert_eq!(config.launch.steam_left_mode, "dpad");
         assert_eq!(config.launch.steam_left_algorithm, "hybrid");
         assert_eq!(config.launch.steam_paddle_left_top, "none");
 
         config.launch.steam_controller = true;
+        config.launch.steam_haptics = false;
         config.launch.steam_left_mode = "analog".into();
         config.launch.steam_paddle_left_top = "gyro".into();
         config.launch.steam_paddle_right_bottom = "a".into();
@@ -805,6 +809,7 @@ mod tests {
 
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(saved["launch"]["steamController"], true);
+        assert_eq!(saved["launch"]["steamHaptics"], false);
         assert_eq!(saved["launch"]["steamLeftEnabled"], true);
         assert_eq!(saved["launch"]["steamLeftMode"], "analog");
         let restored = serde_json::from_value::<Config>(saved).unwrap();
