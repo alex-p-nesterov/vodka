@@ -693,7 +693,6 @@ struct Pad {
     name: String,
     raw: Raw,
     state: PadState,
-    is_steam: bool,
     steam: Option<SteamPad>,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
@@ -927,7 +926,6 @@ impl Thread<'_> {
                 name,
                 raw,
                 state,
-                is_steam,
                 steam,
                 rumble: None,
                 haptics,
