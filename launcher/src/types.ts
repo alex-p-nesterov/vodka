@@ -71,6 +71,8 @@ export interface LaunchOptions {
   steamController: boolean
   steamHaptics: boolean
   steamHapticIntensity: number
+  steamGripRumble: boolean
+  steamGripRumbleIntensity: number
   steamLeftEnabled: boolean
   steamLeftMode: 'dpad' | 'analog'
   steamLeftAlgorithm: 'hybrid' | 'absolute'
@@ -85,6 +87,10 @@ export interface LaunchOptions {
   steamGyroInvertY: boolean
   steamGyroRightPad: boolean
   steamGyroRightStick: boolean
+  steamGyroLeftStick: boolean
+  steamGyroLeftGrip: boolean
+  steamGyroRightGrip: boolean
+  steamShakeAction: string
   steamPaddleLeftTop: string
   steamPaddleLeftBottom: string
   steamPaddleRightTop: string
