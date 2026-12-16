@@ -511,10 +511,16 @@ impl Api {
     /// whose meaning changes to right-trigger click in SDL 3.6.0.
     fn right_stick_touch(&self, gamepad: Gamepad) -> bool {
         const SDL_GAMEPAD_CAPSENSE_RIGHT_STICK: c_int = 1;
-        if let (Some(has), Some(get)) = (self.gamepad_has_capsense, self.get_gamepad_capsense) {
-            // SAFETY: the live gamepad belongs to this SDL-owning thread.
-            return unsafe { has(gamepad, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK)
-                && get(gamepad, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK) };
+        if self.trigger_click_buttons {
+            if let (Some(has), Some(get)) = (self.gamepad_has_capsense, self.get_gamepad_capsense) {
+                // SAFETY: the live gamepad belongs to this SDL-owning thread.
+                return unsafe { has(gamepad, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK)
+                    && get(gamepad, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK) };
+            }
+            // Never reinterpret MISC4 as stick touch on a 3.6 mapping: it is
+            // the right-trigger click there. Missing optional capsense exports
+            // must fail closed instead of creating false gyro activation.
+            return false;
         }
         // SDL 3.4.x exposes right-stick touch as MISC4.
         unsafe { (self.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC4) }
