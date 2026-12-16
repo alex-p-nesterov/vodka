@@ -94,6 +94,7 @@ const SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: c_int = 17;
 const SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: c_int = 18;
 const SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: c_int = 19;
 const SDL_GAMEPAD_BUTTON_TOUCHPAD: c_int = 20;
+const SDL_GAMEPAD_BUTTON_MISC3: c_int = 22;
 const SDL_GAMEPAD_BUTTON_MISC4: c_int = 23;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
@@ -230,6 +231,7 @@ macro_rules! api {
             gamepad_has_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
             get_gamepad_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
             short_haptic_reports: bool,
+            trigger_click_buttons: bool,
         }
 
         impl Api {
@@ -291,6 +293,7 @@ macro_rules! api {
                     gamepad_has_capsense,
                     get_gamepad_capsense,
                     short_haptic_reports,
+                    trigger_click_buttons: version >= SDL_VERSION_3_6_0,
                 })
             }
         }
@@ -805,7 +808,21 @@ impl Raw {
                     raw_button_is_forwarded(button, steam_mapper_enabled)
                         && (api.get_gamepad_button)(gamepad, button)
                 }),
-                axes: std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int)),
+                axes: {
+                    let mut axes = std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int));
+                    // SDL 3.6.0 maps Triton's digital trigger clicks to MISC3/4.
+                    // Preserve them for the title as a fully pressed trigger,
+                    // while 3.4.x continues to use the analog axes unchanged.
+                    if steam_mapper_enabled && api.trigger_click_buttons {
+                        if (api.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC3) {
+                            axes[4] = i16::MAX;
+                        }
+                        if (api.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC4) {
+                            axes[5] = i16::MAX;
+                        }
+                    }
+                    axes
+                },
             }
         }
     }
@@ -1190,6 +1207,12 @@ mod tests {
         assert!(!supports_short_triton_haptics(3_006_000, false));
         assert!(supports_short_triton_haptics(3_006_000, true));
         assert!(supports_short_triton_haptics(3_007_000, true));
+    }
+
+    #[test]
+    fn trigger_click_button_ids_match_sdl_36_mapping() {
+        assert_eq!(SDL_GAMEPAD_BUTTON_MISC3, 22);
+        assert_eq!(SDL_GAMEPAD_BUTTON_MISC4, 23);
     }
 
     #[test]
