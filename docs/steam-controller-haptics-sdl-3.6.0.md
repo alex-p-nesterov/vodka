@@ -108,8 +108,9 @@ unverified on physical hardware.
 
 ## Still not implemented
 
-- A complete PCM stream lifecycle using 0x86/0x88, including transport-aware
-  pacing, bounded asynchronous writes, retries, disarm and disconnect fencing.
-- Routing the DualSense PadHaptics audio mix into Triton PCM/tone output.
+- Physical validation of the 0x86/0x88 PCM bridge, transport pacing and output
+  quality on USB and Puck. The current writer is synchronous and experimental.
+- PCM routing currently targets the internal grip motors; per-trackpad PCM and
+  Bluetooth PCM are not implemented.
 - Physical grip motor calibration and validation of all newly added effects.
 - Any PR or merge to release/main/upstream before owner hardware validation.
