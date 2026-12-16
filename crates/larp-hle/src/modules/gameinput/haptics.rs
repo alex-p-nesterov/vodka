@@ -297,10 +297,13 @@ unsafe fn take(group: usize, feedback: super::Feedback) {
         }
         let left = std::slice::from_raw_parts(left, FRAME);
         let right = std::slice::from_raw_parts(right, FRAME);
-        if let Some(ring) = lock().as_mut()
-            && feedback.allows()
-        {
-            ring.push(left, right);
+        if feedback.allows() {
+            if let Some(ring) = lock().as_mut() {
+                ring.push(left, right);
+            }
+            // Fan out the same PadHaptics submix to an opted-in Triton PCM
+            // sink. The producer uses a non-blocking queue write.
+            super::steam::push_pcm_samples(left, right);
         }
     }
 }
@@ -445,6 +448,7 @@ pub(super) fn clear_pending() {
     if let Some(ring) = lock().as_mut() {
         ring.clear();
     }
+    super::steam::clear_pcm_samples();
 }
 
 /// Stops ring capture and signals the WASAPI player thread to stop on exit.
@@ -453,6 +457,7 @@ pub(super) fn clear_pending() {
 pub(super) fn stop() {
     STOPPING.store(true, Ordering::Release);
     ACTIVE.store(false, Ordering::Release);
+    super::steam::set_pcm_consumer_active(false);
     clear_pending();
     wake_player();
 }
@@ -503,7 +508,12 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect,
     };
-    let setting = parse_haptics_setting(std::env::var("LARP_DS_HAPTICS").ok().as_deref());
+    let pcm_bridge = super::steam::pcm_bridge_requested();
+    let setting = if pcm_bridge {
+        HapticsSetting::ForceOn
+    } else {
+        parse_haptics_setting(std::env::var("LARP_DS_HAPTICS").ok().as_deref())
+    };
     match hook_disabled_by(setting, super::playstation::mode) {
         Some(HookDisabledBy::Haptics) => {
             #[cfg(feature = "diagnostics")]
@@ -598,7 +608,14 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize) {
     HOOKED.store(true, Ordering::Release);
     #[cfg(feature = "diagnostics")]
     cadence::on_hook(Ok(()));
-    if setting == HapticsSetting::ForceOn || super::playstation::present() {
+    if pcm_bridge {
+        // Keep the mixer hook active for the Triton consumer even when no
+        // DualSense USB audio endpoint is connected.
+        ACTIVE.store(true, Ordering::Release);
+        if super::playstation::present() {
+            start_player();
+        }
+    } else if setting == HapticsSetting::ForceOn || super::playstation::present() {
         start_player();
     } else {
         tracing::info!(
