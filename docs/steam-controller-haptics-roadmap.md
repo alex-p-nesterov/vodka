@@ -1,12 +1,67 @@
 # Steam Controller haptics: trackpads and grips
 
-Status: code-path audit for the Steam Controller (2026 / Triton), feature branch
-`feature/steam-haptics-intensity-dualsense-analysis`.
+Status: implementation and hardware-validation roadmap for the Steam Controller (2026 / Triton),
+working branch `feature/steam-haptics-sdl-3.6.0`.
 
 This document records what VODKA currently sends, what it does not send, and
 how to extend and validate the haptics implementation. It deliberately
 separates the two physical actuator pairs and distinguishes software-path
 support from verified device-side output.
+
+
+## Current implementation status — 2026-12-16
+
+This section supersedes older “not implemented” statements and staged-work
+lists later in this historical audit. It describes the feature branch at
+commit `a6af30bc0d607cb661555627b324698e65acfaf0`.
+
+| Area | Implemented in this branch | Automated evidence | Physical-device status |
+|---|---|---|---|
+| Trackpad click/tick | Semantic left/right events, `0x82` encoder and optional HID writer; intensity control | Encoder and mapper unit tests | Not verified on USB/Puck |
+| Grip rumble | Launcher enable/intensity settings; scales Steam pad SDL low/high rumble channels | Software tests cover settings/conversion | Actual left/right motor routing and intensity still unverified |
+| Stick/grip touch | SDL 3.4.x MISC3–MISC6 fallback; SDL 3.6 Capsense exports are optional and fail closed; gyro gates are configurable | Input mapper tests | Touch mapping and trigger-click separation need USB/Puck confirmation |
+| Accelerometer | Sensor sampling, gravity-following shake detection and configurable button/gyro action | Software tests | Gesture threshold/noise behavior not validated on hardware |
+| Triton reports `0x81`, `0x83`, `0x84`, `0x85` | Typed report-specific encoders and diagnostic environment selection; `0x82` remains default | Encoder tests, including side tables and valid script IDs | No report has been confirmed physically |
+| PCM bridge | Opt-in DualSense PadHaptics capture, bounded queue, USB s16/Puck μ-law encoding, `0x86` configure/stop, `0x88` packets and `0x44` feedback pacing | Software tests cover queue/encoding/protocol helpers | Experimental; synchronous HID writes and all transport/output behavior need hardware validation |
+| SDL 3.6.0 runtime | Optional API binding/capability gates are present; bundled runtime remains SDL 3.4.20 | Compile/unit coverage only | No verified managed 3.6.0 binary/package; stable runtime must remain unchanged |
+
+### Verification snapshot
+
+- Workflow run [#70](https://github.com/alex-p-nesterov/vodka/actions/runs/49846729323)
+  for commit `a6af30bc0d607cb661555627b324698e65acfaf0` completed with
+  **failure**. Packaging, launcher setup, issue-attachment handling, pnpm
+  installation and the independent HLE input-mapper test passed.
+- The combined runtime/launcher check failed in `larp-gpu` tests, not in the
+  Steam input mapper. The two failures were
+  `dlss::nr::runtime::tests::missing_or_tampered_compatibility_gives_f10_guidance`
+  and
+  `dlss::nr::runtime::tests::ordinary_local_model_is_pinned_and_still_requires_a_signature`.
+  The logged assertions concern NGX model-folder/hash compatibility and
+  Windows runner paths. Treat these as unresolved CI failures; do not describe
+  the overall workflow as green.
+- The previous HLE run reported 503 passed, 1 failed and 4 ignored; the
+  failing report-encoder test was corrected to use valid script ID 3 in the
+  test. The newer run's HLE input-mapper step passed independently, but the
+  full workflow remains red for the unrelated GPU runtime tests above.
+- No physical USB/Puck test evidence is recorded. A passing software test or
+  successful HID write is not evidence that an actuator moved.
+
+### Remaining work before calling the feature complete
+
+1. Resolve the two NGX runtime test failures and obtain a green full Windows
+   Actions run.
+2. Run the hardware matrix below on USB and Puck: identify each trackpad and
+   grip motor independently; verify stop, gain, concurrency and reconnect.
+3. Validate all `0x81`–`0x85` report modes individually at safe gain.
+4. Validate PCM configure, format, feedback pacing, queue latency, stop,
+   mute, idle timeout, disconnect and process-exit behavior on both transports.
+5. Verify stick/grip capacitive sensing, trigger clicks, gyro gates and shake
+   action without false activation.
+6. Keep SDL 3.6.0 selection opt-in until an exact DLL/build provenance and
+   SHA-256 are pinned and the runtime is tested.
+7. Do not open a PR or merge to release/main/upstream until the owner has
+   personally completed physical-device validation.
+
 
 For a staged plan split by the currently bundled SDL runtime versus an optional newer SDL package, see [Steam Controller haptics implementation options](steam-controller-haptics-implementation-options.md).
 
