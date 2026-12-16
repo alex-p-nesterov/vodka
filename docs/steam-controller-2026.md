@@ -192,6 +192,6 @@ Until these checks pass, the event-generation policy is implemented, but **physi
 - Run `cargo test -p larp-hle` and the launcher's existing checks before packaging.
 - Non-haptic input behavior has been tested on the USB/Puck setup and is working: device discovery and reconnect, touchpad coordinates and click mapping, right-stick capacitive touch, all four paddles, gyro axes/signs/timing, right-pad and gyro camera input, and capture/focus transitions. These are not outstanding hardware-acceptance items.
 - The existing XInput and DualSense backends remain unchanged; the Bluetooth Flydigi Direwolf 2 test exercises the existing XInput path, not the Steam Controller mapper.
-- The Triton `0x82` report encodes the left and right trackpads as indexes `0` and `1`; click/release gains are `-14 dB` and subtle ticks are `-3 dB`. Haptics are disabled by default pending physical USB/Puck verification. Unit tests cover report bytes and host write-length handling but do not validate device-side output.
+- The Triton `0x82` report encodes the left and right trackpads as indexes `0` and `1`; click/release gains are `-14 dB` and subtle ticks are `-3 dB` before the launcher-selected relative intensity adjustment. Haptics are enabled by default, with the intensity selector defaulting to +10%. Unit tests cover report bytes and host write-length handling but do not validate device-side output.
 
 No in-game settings menu or F10 hotkey is added. All new configuration is stored in the existing launcher configuration and takes effect on the next launch.
