@@ -59,6 +59,10 @@ const SDL_INIT_GAMEPAD: u32 = 0x2000;
 const SDL_SENSOR_GYRO: c_int = 2;
 const SDL_EVENT_GAMEPAD_SENSOR_UPDATE: u32 = 0x659;
 const SDL_GETEVENT: c_int = 2;
+const SDL_EVENT_SIZE: usize = 128;
+const SENSOR_EVENT_BATCH_SIZE: usize = 64;
+const SENSOR_EVENT_MAX_BATCHES: usize = 4;
+type GyroSample = (u32, [f32; 3], u64);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -76,8 +80,15 @@ struct GamepadSensorEvent {
 #[derive(Clone, Copy)]
 union SdlEvent {
     sensor: GamepadSensorEvent,
-    padding: [u8; 128],
+    padding: [u8; SDL_EVENT_SIZE],
 }
+
+// Keep this FFI layout pinned to SDL3's public SDL_GamepadSensorEvent and
+// SDL_Event ABI. A header/layout change must fail at compile time, not corrupt
+// the polling thread's stack when SDL_PeepEvents writes its event array.
+const _: [(); 48] = [(); std::mem::size_of::<GamepadSensorEvent>()];
+const _: [(); SDL_EVENT_SIZE] = [(); std::mem::size_of::<SdlEvent>()];
+const _: [(); 8] = [(); std::mem::align_of::<SdlEvent>()];
 const SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: c_int = 16;
 const SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: c_int = 17;
 const SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: c_int = 18;
@@ -279,6 +290,25 @@ api! {
     rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
 }
 
+fn retain_latest_gyro_sample(samples: &mut [Option<GyroSample>; PADS], event: GamepadSensorEvent) {
+    if event._type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE
+        || event.sensor != SDL_SENSOR_GYRO
+        || event.sensor_timestamp == 0
+        || !event.data.iter().all(|value| value.is_finite())
+    {
+        return;
+    }
+    let slot = samples
+        .iter()
+        .position(|sample| sample.as_ref().is_some_and(|(which, _, _)| *which == event.which))
+        .or_else(|| samples.iter().position(Option::is_none));
+    if let Some(slot) = slot {
+        // Events are processed in timestamp order; overwrite so the newest
+        // sample in the drained batches wins for this joystick instance.
+        samples[slot] = Some((event.which, event.data, event.sensor_timestamp));
+    }
+}
+
 impl Api {
     /// `SDL3.dll` from `LARP_SDL_PATH`'s folder or the executable's, and its
     /// path.
@@ -386,36 +416,40 @@ impl Api {
         }
     }
 
-    /// Reads only the fresh gyro event for this SDL joystick instance.
-    fn sensor_samples(&self) -> [Option<(u32, [f32; 3], u64)>; PADS] {
-        let mut events = [SdlEvent { padding: [0; 128] }; 64];
-        // SAFETY: PeepEvents writes at most 64 complete SDL_Event unions into
-        // this array. the SDL queue is read on the SDL-owning polling thread.
-        let count = unsafe {
-            (self.peep_events)(
-                events.as_mut_ptr(),
-                events.len() as c_int,
-                SDL_GETEVENT,
-                SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
-                SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
-            )
-        };
-        let mut samples: [Option<(u32, [f32; 3], u64)>; PADS] = [None; PADS];
-        for event in events.iter().take(count.max(0) as usize) {
-            // SAFETY: the requested event range contains only sensor updates.
-            let event = unsafe { event.sensor };
-            if event.sensor == SDL_SENSOR_GYRO
-                && event.sensor_timestamp != 0
-                && event.data.iter().all(|value| value.is_finite())
-            {
-                let sample = (event.which, event.data, event.sensor_timestamp);
-                let slot = samples
-                    .iter()
-                    .position(|slot| slot.as_ref().is_some_and(|(which, _, _)| *which == event.which))
-                    .or_else(|| samples.iter().position(Option::is_none));
-                if let Some(slot) = slot {
-                    samples[slot] = Some(sample);
-                }
+    /// Reads the newest gyro sample per SDL joystick instance. Only the sensor
+    /// update event type is enabled on this private SDL thread, so consuming
+    /// this event range cannot steal button/window events from another client.
+    fn sensor_samples(&self) -> [Option<GyroSample>; PADS] {
+        let mut events = [SdlEvent { padding: [0; SDL_EVENT_SIZE] }; SENSOR_EVENT_BATCH_SIZE];
+        let mut samples: [Option<GyroSample>; PADS] = [None; PADS];
+
+        // Drain a bounded number of full batches: a burst must not leave the
+        // mapper using an old sample, but event backlog must not stall polling.
+        for _ in 0..SENSOR_EVENT_MAX_BATCHES {
+            // SAFETY: PeepEvents writes at most SENSOR_EVENT_BATCH_SIZE complete
+            // SDL_Event unions into this array. The SDL queue is read only by
+            // the SDL-owning polling thread and only this event type is enabled.
+            let count = unsafe {
+                (self.peep_events)(
+                    events.as_mut_ptr(),
+                    events.len() as c_int,
+                    SDL_GETEVENT,
+                    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
+                    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
+                )
+            };
+            if count <= 0 {
+                break;
+            }
+            let count = (count as usize).min(events.len());
+            for event in events.iter().take(count) {
+                // SAFETY: the requested event range contains only sensor updates;
+                // compile-time assertions above pin the SDL event ABI.
+                let event = unsafe { event.sensor };
+                retain_latest_gyro_sample(&mut samples, event);
+            }
+            if count < events.len() {
+                break;
             }
         }
         samples
@@ -665,6 +699,8 @@ struct Pad {
     rumble: Option<(Motors, Instant)>,
     /// Separate shared-access HID handle used only for finite trackpad haptics.
     haptics: Option<HidDevice>,
+    /// Suppress repeated warnings until an output write succeeds again.
+    haptics_write_warned: bool,
 }
 
 struct SteamPad {
@@ -890,6 +926,7 @@ impl Thread<'_> {
                 steam,
                 rumble: None,
                 haptics,
+                haptics_write_warned: false,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
@@ -940,7 +977,6 @@ impl Thread<'_> {
                     crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
                 }
                 if let (Some(handle), Some(_)) = (pad.haptics, self.api.hid) {
-                    let mut failed = false;
                     for (side, effect) in [
                         (TritonTrackpadSide::Left, output.haptics.left),
                         (TritonTrackpadSide::Right, output.haptics.right),
@@ -948,24 +984,28 @@ impl Thread<'_> {
                         let Some(effect) = effect else {
                             continue;
                         };
-                        if let Err(written) = self.api.write_trackpad_haptic(handle, side, effect) {
-                            tracing::warn!(
-                                slot,
-                                side = side.report_value(),
-                                command = effect.command,
-                                gain_db = effect.gain_db,
-                                written,
-                                "Steam Controller trackpad haptics disabled after an HID output write failed"
-                            );
-                            failed = true;
-                            break;
+                        match self.api.write_trackpad_haptic(handle, side, effect) {
+                            Ok(_) => {
+                                if pad.haptics_write_warned {
+                                    tracing::info!(slot, "Steam Controller trackpad haptic HID writes resumed");
+                                    pad.haptics_write_warned = false;
+                                }
+                            }
+                            Err(written) => {
+                                if !pad.haptics_write_warned {
+                                    tracing::warn!(
+                                        slot,
+                                        side = side.report_value(),
+                                        command = effect.command,
+                                        gain_db = effect.gain_db,
+                                        written,
+                                        "Steam Controller trackpad haptic HID write failed; retaining the handle and retrying on the next haptic event"
+                                    );
+                                    pad.haptics_write_warned = true;
+                                }
+                                break;
+                            }
                         }
-                    }
-                    if failed {
-                        if let Some(handle) = pad.haptics.take() {
-                            self.api.close_haptics(handle);
-                        }
-                        tracing::warn!(slot, "Steam Controller trackpad haptics disabled after an HID output write failed");
                     }
                 }
             }
@@ -1063,6 +1103,50 @@ fn pump() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sensor_event(which: u32, timestamp: u64, data: [f32; 3]) -> GamepadSensorEvent {
+        GamepadSensorEvent {
+            _type: SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
+            _reserved: 0,
+            _timestamp: timestamp,
+            which,
+            sensor: SDL_SENSOR_GYRO,
+            data,
+            sensor_timestamp: timestamp,
+        }
+    }
+
+    #[test]
+    fn sdl_sensor_event_layout_matches_the_sdl3_abi() {
+        assert_eq!(std::mem::size_of::<GamepadSensorEvent>(), 48);
+        assert_eq!(std::mem::size_of::<SdlEvent>(), SDL_EVENT_SIZE);
+        assert_eq!(std::mem::align_of::<SdlEvent>(), 8);
+    }
+
+    #[test]
+    fn newest_gyro_sample_wins_per_joystick_instance() {
+        let mut samples = [None; PADS];
+        retain_latest_gyro_sample(&mut samples, sensor_event(17, 100, [1.0, 0.0, 0.0]));
+        retain_latest_gyro_sample(&mut samples, sensor_event(19, 110, [0.0, 1.0, 0.0]));
+        retain_latest_gyro_sample(&mut samples, sensor_event(17, 120, [0.0, 0.0, 1.0]));
+
+        assert_eq!(samples[0], Some((17, [0.0, 0.0, 1.0], 120)));
+        assert_eq!(samples[1], Some((19, [0.0, 1.0, 0.0], 110)));
+    }
+
+    #[test]
+    fn invalid_or_non_gyro_sensor_events_are_ignored() {
+        let mut samples = [None; PADS];
+        retain_latest_gyro_sample(&mut samples, sensor_event(17, 0, [1.0, 0.0, 0.0]));
+        let mut wrong_type = sensor_event(17, 100, [1.0, 0.0, 0.0]);
+        wrong_type._type = 0;
+        retain_latest_gyro_sample(&mut samples, wrong_type);
+        let mut wrong_sensor = sensor_event(17, 100, [1.0, 0.0, 0.0]);
+        wrong_sensor.sensor = 1;
+        retain_latest_gyro_sample(&mut samples, wrong_sensor);
+        retain_latest_gyro_sample(&mut samples, sensor_event(17, 120, [f32::NAN, 0.0, 0.0]));
+        assert!(samples.iter().all(Option::is_none));
+    }
 
     #[test]
     fn explicit_native_wins_over_sdl_without_changing_other_modes() {

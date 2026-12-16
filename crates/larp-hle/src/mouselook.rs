@@ -201,23 +201,10 @@ pub(crate) fn add_controller_delta(dx: i32, dy: i32) {
 /// `NativeAim` not off and the image (`blake3_hex`) is [`BUILD`]. Call
 /// before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
-    let steam_enabled = crate::modules::gameinput::steam_controller_enabled();
-    let aim = match crate::modules::gameinput::aim_settings() {
-        Some(aim) if aim.native => aim,
-        Some(aim) if steam_enabled => crate::modules::gameinput::mnk::AimSettings {
-            native: true,
-            sensitivity: aim.sensitivity,
-            invert_y: aim.invert_y,
-            menus: false,
-        },
-        Some(aim) => aim,
-        None if steam_enabled => crate::modules::gameinput::mnk::AimSettings {
-            native: true,
-            sensitivity: None,
-            invert_y: false,
-            menus: false,
-        },
-        None => return,
+    // Steam Controller camera input shares the native relative-look hook,
+    // but enabling the controller must never override the user's Aim settings.
+    let Some(aim) = crate::modules::gameinput::aim_settings() else {
+        return;
     };
     if !aim.native {
         tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");

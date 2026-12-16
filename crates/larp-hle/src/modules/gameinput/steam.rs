@@ -23,6 +23,8 @@ const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
 const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
+/// Until physical USB/Puck output is verified, haptics require explicit opt-in.
+const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
 
 pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
@@ -112,7 +114,7 @@ impl Settings {
             left_deadzone: env_float("LARP_STEAM_LEFT_DEADZONE", 0.10, 0.0, 0.5),
             right_enabled: env_bool("LARP_STEAM_RIGHT_ENABLED", true),
             right_sensitivity: env_float("LARP_STEAM_RIGHT_SENSITIVITY", 1400.0, 100.0, 6000.0),
-            haptics_enabled: env_bool("LARP_STEAM_HAPTICS", true),
+            haptics_enabled: env_bool("LARP_STEAM_HAPTICS", HAPTICS_ENABLED_BY_DEFAULT),
             left_haptics_enabled: env_bool("LARP_STEAM_LEFT_HAPTICS", true),
             right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
@@ -146,7 +148,11 @@ fn env_string(key: &str) -> Option<String> {
 }
 
 fn env_bool(key: &str, default: bool) -> bool {
-    match env_string(key).as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+    parse_bool(env_string(key).as_deref(), default)
+}
+
+fn parse_bool(value: Option<&str>, default: bool) -> bool {
+    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("1" | "true" | "yes" | "on") => true,
         Some("0" | "false" | "no" | "off") => false,
         _ => default,
@@ -581,6 +587,14 @@ mod tests {
             left_click: click,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn haptics_are_opt_in_until_device_output_is_hardware_verified() {
+        assert!(!parse_bool(None, HAPTICS_ENABLED_BY_DEFAULT));
+        assert!(!parse_bool(Some("0"), HAPTICS_ENABLED_BY_DEFAULT));
+        assert!(parse_bool(Some("1"), HAPTICS_ENABLED_BY_DEFAULT));
+        assert!(parse_bool(Some("true"), HAPTICS_ENABLED_BY_DEFAULT));
     }
 
     #[test]
