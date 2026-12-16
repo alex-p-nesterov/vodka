@@ -4,7 +4,7 @@ This is an experimental Windows-first input path for Valve's 2026 Steam Controll
 
 ## Runtime requirements and pairing
 
-- Use an SDL 3.4.x runtime with the Steam Triton HIDAPI driver. The VODKA runtime manifest currently pins SDL 3.4.20; the SDL 3.4.20 source already includes the Triton driver, its Puck device IDs, and the public Gamepad touchpad/sensor APIs used here. The 3.4.22 target from the original specification is not silently substituted: VODKA verifies runtime files by SHA-256, so a runtime update must include the exact verified DLL hash.
+- VODKA v0.7.6 pins SDL 3.4.20 in its runtime manifest. This version includes the Triton HIDAPI driver, its Puck device IDs, and the public Gamepad touchpad/sensor APIs used here. SDL 3.4.22 is not bundled by this change: VODKA verifies runtime files by SHA-256, so a runtime update must include the exact verified DLL hash.
 - VODKA loads `SDL3.dll` from its runtime folder or the folder named by `LARP_SDL_PATH`. Do not replace a verified runtime DLL with an unverified build.
 - The mapper recognises Valve VID `0x28DE` and Triton PIDs `0x1302` (USB controller), `0x1304` (Proteus Puck) and `0x1305` (Nereid receiver). The Steam Controller's native Bluetooth PID `0x1303` is deliberately excluded from this first USB/Puck stage. This limitation applies only to the Steam Controller's own Bluetooth mode; ordinary Bluetooth gamepads using the existing XInput path are separate. SDL remains responsible for enumeration, transport and HID report decoding.
 - Pair the Steam Controller with the Puck before launching the game. **The paired controller has been verified working in VODKA with the Steam Client completely closed.** Steamworks and Steam Input are not runtime requirements. Initial/manual pairing may still follow Valve's pairing procedure.
@@ -27,7 +27,7 @@ The data path is:
 
 SDL calls are owned by one polling thread. The thread initializes the gamepad subsystem, pumps its message queue, updates the gamepads, detects connection changes, reads state, and applies pending rumble requests. The Steam mapper itself does not call SDL or access Windows handles. This keeps input translation deterministic and keeps device I/O out of launcher/UI code.
 
-The polling period is 1 ms. The SDL event queue is configured to retain gyro sensor-update events; ordinary button and touchpad state is read from the opened gamepad. Sensor events are consumed by joystick instance ID so a sample from one controller cannot be applied to another.
+The polling period is 1 ms. The SDL event queue is configured to retain gyro sensor-update events; ordinary button and touchpad state is read from the opened gamepad. Each poll drains up to four bounded batches of 64 sensor events and keeps the newest valid gyro sample for each joystick instance ID, so a sample from one controller cannot be applied to another and an older event in a burst does not win. Compile-time size and alignment assertions pin the SDL sensor-event and `SDL_Event` layouts used by the FFI.
 
 ### SDL data mapping
 
@@ -35,7 +35,7 @@ The implementation uses SDL's public Gamepad API:
 
 - `SDL_GetGamepadTouchpadFinger` reads finger zero from touchpad index 0 (left) and index 1 (right).
 - Touchpad coordinates are normalized to the `0.0..=1.0` range. Invalid or non-finite readings are rejected.
-- The left touchpad physical click is read from SDL's Triton touchpad button mapping.
+- The left touchpad physical click is read from SDL's Triton touchpad button mapping. When the extended Steam mapper is enabled, that button is consumed as the left-pad click; with the mapper disabled, it retains the ordinary SDL `View` mapping.
 - Rear paddles and right-stick capacitive touch are read from SDL's Triton-specific button mappings.
 - The gyro is enabled with `SDL_SetGamepadSensorEnabled` and sampled from timestamped gamepad sensor events.
 
@@ -96,7 +96,7 @@ The four paddles have independent assignments: left upper, left lower, right upp
 
 ## Trackpad haptics
 
-**Status: corrected in the `haptic` branch; physical output is not yet hardware-verified.** The previous implementation encoded the `0x82` side field as `1`/`2`, which is not the command report's trackpad index. It also used gains below the command report's documented `-23..=24 dB` range. The mapper now emits left/right indexes `0`/`1` and uses `-3 dB` ticks and `-14 dB` clicks. Software tests cover the encoded bytes, but a successful host HID write still does not prove that the controller produced a physical effect.
+**Status in this v0.7.6 Steam Controller update: the report encoding and failure handling are corrected; physical output remains experimental and has not been verified on USB/Puck hardware.** The `0x82` command report uses left/right indexes `0`/`1`, within its documented `-23..=24 dB` gain range. Defaults are `-3 dB` for ticks and `-14 dB` for clicks. Software tests cover the encoded bytes, but a successful host HID write does not prove that the controller produced a physical effect.
 
 ### Event-generation model
 
@@ -124,7 +124,7 @@ Global and per-pad runtime flags are available:
 - `LARP_STEAM_LEFT_HAPTICS=0` disables left-pad haptics.
 - `LARP_STEAM_RIGHT_HAPTICS=0` disables right-pad haptics.
 
-These are runtime environment overrides, not separate launcher controls. Their default values enable event generation when Steam Controller support is enabled; they do not guarantee that the hardware output works.
+These are runtime environment overrides, not separate launcher controls. `LARP_STEAM_HAPTICS` defaults to `0`, so haptics remain off even when the Steam Controller mapper is enabled. Set it to `1` to opt in for diagnostics. The left/right flags default to `1` but only take effect after the global haptics opt-in; none of these flags guarantees physical output.
 
 ### Intended output transport
 
@@ -133,7 +133,7 @@ The current experimental output path uses SDL's public HIDAPI functions rather t
 1. `SDL_GetJoystickPathForID` retrieves the device path associated with the SDL joystick instance.
 2. `SDL_hid_open_path` attempts to open a second HID handle for that path.
 3. `SDL_hid_write` attempts to send a narrowly constructed Triton output report.
-4. `SDL_hid_close` closes the additional handle on disconnect, write failure, or shutdown.
+4. `SDL_hid_close` closes the additional handle on disconnect or shutdown. A failed write does not close the handle; the mapper retains it and retries on a later haptic event.
 
 The gamepad input handle remains owned by SDL. The additional handle is intended only for output. No DualSense WASAPI/audio-channel transport is reused, and no continuous rumble is used for the trackpad effects.
 
@@ -158,9 +158,9 @@ Haptics are deliberately isolated from input. Failure to open or write to the ou
 
 When an output write fails, the runtime logs the failed side, command, gain and byte count together with:
 
-`Steam Controller trackpad haptics disabled after an HID output write failed`
+`Steam Controller trackpad haptic HID write failed; retaining the handle and retrying on the next haptic event`
 
-The current implementation closes the optional handle after a write failure and stops attempting haptic output for that connection. A successful return from the HID write function only confirms that the host HID API accepted the write; it does not prove that the controller executed the effect.
+The current implementation retains the optional handle after a write failure and retries when a later haptic event occurs. Repeated warnings are suppressed until a write succeeds again. A successful return from the HID write function only confirms that the host HID API accepted the write; it does not prove that the controller executed the effect.
 
 ### Work required before haptics can be called supported
 
