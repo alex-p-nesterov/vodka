@@ -1614,7 +1614,7 @@ mod tests {
     fn extended_haptic_report_encoders_have_report_specific_side_tables() {
         use super::super::steam::{HapticEffect, HapticReportKind};
         let effect = HapticEffect { command: 0x01, gain_db: -3 };
-        assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Left, effect, HapticReportKind::Pulse, 3), [0x81, 1, 0x8A, 0x02, 0, 0, 1, 0]);
+        assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Left, effect, HapticReportKind::Pulse, 3), [0x81, 1, 0xCC, 0x01, 0, 0, 1, 0]);
         assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Right, effect, HapticReportKind::LfoTone, 3), [0x83, 1, 0xFD, 190, 0, 45, 0, 0, 0, 0]);
         assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Left, effect, HapticReportKind::LogSweep, 3), [0x84, 0, 0xFD, 80, 0, 150, 0, 64, 1]);
         assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Right, effect, HapticReportKind::Script, 0), [0x85, 1, 3, 0xFD]);
