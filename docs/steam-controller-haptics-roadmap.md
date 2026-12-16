@@ -348,6 +348,7 @@ in 3.4.22.
 | `SDL_RumbleGamepadTriggers` | Since SDL 3.2.0 | Triton implementation returns `SDL_Unsupported()`; capability flags advertise only `SDL_JOYSTICK_CAP_RUMBLE` | Do not expose this as a Steam trigger motor feature. It is not an actuator selector for the grips |
 | `SDL_SendGamepadEffect` | Since SDL 3.2.0 | In the pinned/stable Triton driver, the handler accepts a feature report of the expected fixed length only. PR #16398 adds short output reports `0x81`-`0x85` on SDL `main` | Not currently bound by VODKA. Bind optionally after runtime adoption; it can replace the second HID handle for supported short reports |
 | `SDL_GetGamepadProperties` plus rumble capability property | Since SDL 3.2.0 | Triton reports ordinary rumble support, not trigger rumble | Useful for feature gating, but it does not enumerate four motors or identify grip vs trackpad routing |
+| `SDL_GetGamepadType` / `SDL_GetGamepadTypeForID` | Since SDL 3.2.0; Steam type recognition is present in SDL 3.4.x | Provides a generic Steam gamepad classification | Optional extra sanity check, but retain VID/PID checks to distinguish USB, Puck and Bluetooth transports |
 | `SDL_GamepadHasSensor`, `SDL_SetGamepadSensorEnabled`, `SDL_GetGamepadSensorData` | Since SDL 3.2.0 | Triton driver registers gyro and accelerometer | VODKA enables/consumes gyro; accelerometer is currently unused |
 | `SDL_GamepadHasCapSense`, `SDL_GetGamepadCapSense`, `SDL_GamepadCapSenseType` | Since SDL 3.6.0 | Newer Triton driver registers left/right stick and left/right grip touch sensors | Not available in the pinned 3.4.20 API; add optional runtime bindings when adopting SDL 3.6.0 |
 | `SDL_SetGamepadLED` | Since SDL 3.2.0 | Triton driver returns unsupported for LED control | Not a useful haptics extension |
@@ -431,8 +432,20 @@ currently understood by SDL and the newer main-branch PR is:
 | `0x86` | PCM stream configure | Not handled by SDL's Triton effect whitelist | Not handled by PR #16398 |
 | `0x88` | Stereo PCM sample packet | Not handled by SDL's Triton effect whitelist | Not handled by PR #16398 |
 
+Payload layouts from the SDL Triton protocol structures (length includes
+the report-ID byte) are:
+
+| Report | Length | Core payload fields |
+|---|---:|---|
+| `0x80` rumble | 10 bytes | Type, intensity, left speed/gain, right speed/gain |
+| `0x81` pulse | 8 bytes | Side, on-time, off-time, repeat count |
+| `0x82` command | 4 bytes | Side, tick/click command, gain dB |
+| `0x83` LFO tone | 10 bytes | Actuator selector, gain, frequency, duration, LFO frequency/depth |
+| `0x84` log sweep | 9 bytes | Side/selector, gain, duration and start/end frequency |
+| `0x85` script | 4 bytes | Side/selector, script ID, gain |
+
 The `0x81`-`0x85` descriptions and exact payloads should be taken from
-the protocol structures, not inferred from the report IDs alone. The most
+the protocol structures, not inferred from report IDs alone. The most
 immediately useful extensions are `0x81` for pulse sequences, `0x83` for
 a generated tone, `0x84` for a swept-frequency effect and `0x85` for
 firmware-provided patterns. These can reduce the need to spam many
@@ -564,7 +577,7 @@ target hardware.
    for future haptic modulation, not as output features.
 5. **P4 — Prototype PCM on USB first, then Puck.** Start with a low-amplitude
    synthetic sine/sweep and known silence; validate stream arm, packet
-   period, stop and actuator target. Only then route game/ DualSense
+   period, stop and actuator target. Only then route game/DualSense
    `PadHaptics` buffers through the filter/resampler/encoder.
 6. **P5 — Add independent settings.** Keep separate settings for trackpad
    command intensity, grip rumble intensity, and PCM gain/low-pass. Avoid
@@ -580,7 +593,7 @@ SDL:
   https://github.com/libsdl-org/SDL/releases/tag/release-3.4.22
 - SDL 3.4.20 release:
   https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20
-- SDL Triton HIDAPI implementation at the 3.4.x driver snapshot:
+- SDL Triton HIDAPI implementation snapshot used for the pre-PR behavior comparison (check release tags before runtime upgrades):
   https://github.com/libsdl-org/SDL/blob/634dff3725b8419902b832d1c84363da211a3596/src/joystick/hidapi/SDL_hidapi_steam_triton.c
 - SDL PR #16398 (merged to `main`, milestone 3.6.0):
   https://github.com/libsdl-org/SDL/pull/16398
