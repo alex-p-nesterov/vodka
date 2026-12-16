@@ -20,7 +20,7 @@ const HAPTIC_COMMAND_TICK: u8 = 0x01;
 const HAPTIC_COMMAND_CLICK: u8 = 0x02;
 const HAPTIC_CLICK_GAIN_DB: i8 = -14;
 const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
-const HAPTIC_SUBTLE_GAIN_DB: i8 = -2;
+const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
 const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
 /// Enabled by default; the launcher exposes a switch to disable trackpad feedback.
@@ -85,7 +85,7 @@ pub(super) struct Settings {
     right_enabled: bool,
     right_sensitivity: f32,
     haptics_enabled: bool,
-    haptic_intensity_percent: i16,
+    pub(super) haptic_intensity_percent: i16,
     left_haptics_enabled: bool,
     right_haptics_enabled: bool,
     gyro_enabled: bool,
@@ -607,6 +607,19 @@ mod tests {
         assert!(!parse_bool(Some("false"), HAPTICS_ENABLED_BY_DEFAULT));
         assert!(parse_bool(Some("1"), HAPTICS_ENABLED_BY_DEFAULT));
         assert!(parse_bool(Some("true"), HAPTICS_ENABLED_BY_DEFAULT));
+    }
+
+    #[test]
+    fn haptic_intensity_is_relative_and_respects_triton_gain_limits() {
+        let click = HapticEffect::click(HAPTIC_CLICK_GAIN_DB);
+        assert_eq!(click.with_intensity(0).gain_db, -14);
+        assert_eq!(click.with_intensity(10).gain_db, -13);
+        assert_eq!(click.with_intensity(-10).gain_db, -15);
+        assert_eq!(click.with_intensity(100).gain_db, -8);
+        assert_eq!(click.with_intensity(500).gain_db, -8);
+        let tick = HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB);
+        assert_eq!(tick.with_intensity(0).gain_db, -3);
+        assert_eq!(tick.with_intensity(10).gain_db, -2);
     }
 
     #[test]

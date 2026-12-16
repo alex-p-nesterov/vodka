@@ -96,7 +96,7 @@ The four paddles have independent assignments: left upper, left lower, right upp
 
 ## Trackpad haptics
 
-**Status in this v0.7.6 Steam Controller update: the report encoding and failure handling are corrected; physical output remains experimental and has not been verified on USB/Puck hardware.** The `0x82` command report uses left/right indexes `0`/`1`, within its documented `-23..=24 dB` gain range. Defaults are `-2 dB` for ticks and `-14 dB` for clicks. Launcher setting **Trackpad Haptic Intensity** adjusts the gain relative to those defaults from -10% to +100% in 10% steps (default +10%; 0% preserves the current baseline). Software tests cover the encoded bytes, but a successful host HID write does not prove that the controller produced a physical effect.
+**Status in this v0.7.6 Steam Controller update: the report encoding and failure handling are corrected; physical output remains experimental and has not been verified on USB/Puck hardware.** The `0x82` command report uses left/right indexes `0`/`1`, within its documented `-23..=24 dB` gain range. Defaults are `-3 dB` for ticks and `-14 dB` for clicks. Launcher setting **Trackpad Haptic Intensity** adjusts the gain relative to those defaults from -10% to +100% in 10% steps (default +10%; 0% preserves the current baseline). The Triton protocol accepts integer dB, so the percentage is converted to a rounded dB offset. Software tests cover the encoded bytes, but a successful host HID write does not prove that the controller produced a physical effect.
 
 ### Event-generation model
 
