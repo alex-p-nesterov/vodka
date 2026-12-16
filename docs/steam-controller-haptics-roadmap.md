@@ -8,6 +8,8 @@ how to extend and validate the haptics implementation. It deliberately
 separates the two physical actuator pairs and distinguishes software-path
 support from verified device-side output.
 
+For a staged plan split by the currently bundled SDL runtime versus an optional newer SDL package, see [Steam Controller haptics implementation options](steam-controller-haptics-implementation-options.md).
+
 ## Executive findings
 
 The 2026 Steam Controller has four haptic motors:
