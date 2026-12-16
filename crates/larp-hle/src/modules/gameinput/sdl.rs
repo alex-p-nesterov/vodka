@@ -225,7 +225,9 @@ fn encode_trackpad_effect_report(
         super::steam::HapticReportKind::Pulse => {
             // 0x81 has its own side table: right=0, left=1.
             let pulse_side = match side { TritonTrackpadSide::Left => 1, TritonTrackpadSide::Right => 0 };
-            let on_us: u16 = if effect.command == 0x02 { 1_800 } else { 650 };
+            let base_on_us: f32 = if effect.command == 0x02 { 1_800.0 } else { 650.0 };
+            let gain_scale = 10.0_f32.powf(f32::from(effect.gain_db) / 20.0).clamp(0.05, 1.0);
+            let on_us = (base_on_us * gain_scale).round() as u16;
             let mut report = vec![0x81, pulse_side];
             report.extend_from_slice(&on_us.to_le_bytes());
             report.extend_from_slice(&0u16.to_le_bytes());
@@ -806,7 +808,7 @@ struct Pad {
     steam: Option<SteamPad>,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
-    /// Separate shared-access HID handle used only for finite trackpad haptics.
+    /// Separate HID output handle for trackpad reports and the optional PCM stream.
     haptics: Option<HidDevice>,
     /// Suppress repeated warnings until an output write succeeds again.
     haptics_write_warned: bool,
