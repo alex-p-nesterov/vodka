@@ -910,7 +910,7 @@ impl TritonPcmState {
         self.feedback_seen = true;
         self.feedback_last = Some(Instant::now());
         self.feedback_need_more[actuator as usize] = status & 0x04 != 0;
-        if status & 0x13 != 0 {
+        if status & 0x53 != 0 {
             // Overrun, stream-stopped or config-rejected are transport faults.
             self.feedback_error = true;
         }
