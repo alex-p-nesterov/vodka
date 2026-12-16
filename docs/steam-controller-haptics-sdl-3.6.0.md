@@ -93,10 +93,23 @@ responded.
 - [ ] Existing Steam Controller mapping and intensity settings remain intact.
 - [ ] Full Windows CI passes.
 
-## Explicitly out of scope
+## Implemented without SDL 3.6.0
 
-- Grip motor routing and physical grip-rumble calibration.
-- New 0x81/0x83/0x84/0x85 effect authoring unless separately hardware-verified.
-- PCM control/data reports 0x86/0x88.
-- DualSense PadHaptics resampling/encoding/streaming.
+The feature branch now includes the SDL 3.4.x MISC3/MISC4/MISC5/MISC6 fallback
+for left/right stick touch and left/right grip touch, optional gyro gates for
+those inputs, accelerometer sensor sampling and a configurable shake action.
+The launcher exposes Grip Rumble enable/intensity settings; the runtime scales
+the existing SDL low/high rumble request for Steam Controller pads only.
+
+The finite haptics writer can encode output reports 0x81, 0x83, 0x84 and 0x85
+as well as the existing 0x82 command. The default remains 0x82. Alternate
+reports are selected only through diagnostic environment variables and remain
+unverified on physical hardware.
+
+## Still not implemented
+
+- A complete PCM stream lifecycle using 0x86/0x88, including transport-aware
+  pacing, bounded asynchronous writes, retries, disarm and disconnect fencing.
+- Routing the DualSense PadHaptics audio mix into Triton PCM/tone output.
+- Physical grip motor calibration and validation of all newly added effects.
 - Any PR or merge to release/main/upstream before owner hardware validation.
