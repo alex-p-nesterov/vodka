@@ -208,7 +208,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'steamPcmBridge',
     label: 'DualSense PadHaptics to Steam Controller',
-    description: 'Experimental PCM bridge from the game haptics mix to the Steam Controller internal motors. Requires a supported USB/Puck connection.',
+    description: 'Experimental PCM bridge from the game haptics mix to Steam Controller internal motors. Requires Steam Controller mapping and a supported USB/Puck connection.',
     control: 'toggle',
   },
   {
