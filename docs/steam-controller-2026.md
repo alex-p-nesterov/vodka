@@ -177,6 +177,37 @@ The current implementation retains the optional handle after a write failure and
 
 Until these checks pass, the event-generation policy is implemented, but **physical trackpad haptics remain a known limitation and are not supported**.
 
+## Grip sensors, grip rumble and accelerometer
+
+SDL 3.4.x exposes the Triton left-stick touch, right-stick touch and grip-touch
+signals through MISC3/MISC4/MISC6/MISC5 respectively. VODKA now consumes all
+four signals. SDL 3.6.0 uses the explicit Capsense API instead, because
+MISC3/MISC4 become left/right trigger-click buttons there. Missing SDL 3.6
+Capsense exports fail closed rather than treating a trigger click as stick touch.
+
+Gyro activation can be configured independently for the right pad, both
+sticks and both grips. Grip-touch gates are off by default. The launcher also
+exposes Grip Rumble enable/intensity settings; gain is applied to the existing
+low/high SDL rumble channels, while trackpad click/tick feedback keeps its
+separate intensity setting. Physical left/right motor routing still requires
+USB/Puck confirmation.
+
+The optional Accelerometer Shake Action is off by default. When enabled,
+SDL accelerometer samples feed a gravity-following high-pass detector with a
+cooldown; the configured action can be a button or a temporary gyro gate.
+Sensor API availability is checked when the device connects, and missing
+accelerometer support leaves the rest of the controller functional.
+
+## Experimental Triton output reports
+
+The normal 0x82 click/tick path remains the default. For protocol diagnostics,
+the output report can be changed through the inherited environment variable
+LARP_STEAM_HAPTIC_REPORT (command, pulse, tone, sweep or script). Script mode
+uses LARP_STEAM_HAPTIC_SCRIPT (IDs 1–16; default 3). Reports 0x81, 0x83, 0x84
+and 0x85 are encoded as distinct output formats; their side fields are not
+interchangeable. This is diagnostic-only and has not been physically validated.
+Return to command for normal use.
+
 ## Troubleshooting
 
 - **No controller appears:** confirm the controller is paired to the official Puck, connect the Puck before launching VODKA, and check the VODKA log for the SDL-reported VID/PID. This first stage recognises only `0x28DE:0x1302`, `0x28DE:0x1304`, and `0x28DE:0x1305`.
