@@ -902,7 +902,7 @@ impl TritonPcmState {
         report[0] = 0x88;
         if self.mode == 0 {
             report[1] = 30;
-            for index in 0..15 {
+            for index in 0..self.frames_per_packet {
                 let frame = self.pending.pop_front().unwrap_or([0, 0]);
                 let left = frame[0].to_le_bytes();
                 let right = frame[1].to_le_bytes();
@@ -913,7 +913,7 @@ impl TritonPcmState {
             }
         } else {
             report[1] = 31;
-            for index in 0..31 {
+            for index in 0..self.frames_per_packet {
                 let frame = self.pending.pop_front().unwrap_or([0, 0]);
                 report[2 + index] = linear_to_mulaw(frame[0]);
                 report[33 + index] = linear_to_mulaw(frame[1]);
@@ -1569,6 +1569,16 @@ mod tests {
         assert_eq!(report[0], 0x88);
         assert_eq!(report[1], 31);
         assert!(report[2..].iter().all(|byte| *byte == 0xFF));
+    }
+
+    #[test]
+    fn triton_pcm_downsampling_produces_the_expected_packet_frame_count() {
+        let mut usb = TritonPcmState::new(false);
+        usb.ingest(&vec![[0.5, -0.5]; 90]);
+        assert_eq!(usb.pending.len(), 15);
+        let mut puck = TritonPcmState::new(true);
+        puck.ingest(&vec![[0.5, -0.5]; 372]);
+        assert_eq!(puck.pending.len(), 31);
     }
 
     #[test]
