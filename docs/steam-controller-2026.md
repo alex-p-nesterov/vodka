@@ -200,7 +200,10 @@ accelerometer support leaves the rest of the controller functional.
 
 The launcher also exposes an opt-in DualSense PadHaptics-to-Triton PCM bridge.
 It captures the existing game haptics submix, downsamples it on the SDL output
-thread and streams 0x88 packets after a 0x86 configure/arm sequence. USB uses
+thread and streams 0x88 packets after a 0x86 configure/arm sequence. When the
+0x44 audio-buffer feedback report is available, packet pacing follows the
+actuator's needs-more-data signal; otherwise it falls back to the transport's
+fixed packet cadence. USB uses
 8 kHz signed 16-bit; Puck uses 8 kHz G.711 mu-law. It targets the two internal
 grip actuators only. The queue is bounded and non-blocking on the mixer's audio
 thread; the stream is disarmed after an idle hangover or device teardown. This
