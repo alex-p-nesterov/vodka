@@ -1,8 +1,9 @@
 # Steam Controller haptics — SDL 3.6.0 integration boundary
 
 This document records the software integration boundary for the Steam Controller
-(Triton) work. It intentionally stops before PCM streaming and the DualSense
-PadHaptics bridge.
+(Triton) work. SDL 3.4.x remains the default runtime; SDL 3.6 runtime selection
+is still gated on a verified binary and checksum. The feature branch now also
+contains experimental PCM streaming and a DualSense PadHaptics bridge.
 
 ## Branch and scope
 
@@ -19,12 +20,16 @@ Included scope:
 1. Keep the existing SDL 3.4.x + raw HIDAPI fallback operational.
 2. Route Triton short haptic reports through SDL's own gamepad handle when
    running a build that contains SDL PR #16398.
-3. Use SDL 3.6.0 capacitive-sensing exports for right-stick touch. In SDL
-   3.6.0, MISC3/MISC4 are left/right trigger-click buttons, so MISC4 must no
-   longer be interpreted as right-stick touch.
+3. Use SDL 3.6.0 capacitive-sensing exports for left/right stick and grip
+   touch. In SDL 3.6.0, MISC3/MISC4 are left/right trigger-click buttons, so
+   they must no longer be interpreted as stick touch.
 4. Preserve old-config compatibility and keep the experimental SDL runtime
    opt-in.
-5. Stop before PCM reports 0x86/0x88 and any DualSense-to-Triton audio bridge.
+5. Add Grip Rumble controls, accelerometer shake input, and diagnostic
+   0x81/0x83/0x84/0x85 output reports without requiring SDL 3.6.0.
+6. Add an opt-in DualSense PadHaptics-to-Triton internal-motor PCM bridge using
+   0x86/0x88 and 0x44 feedback pacing; keep it experimental and disabled by
+   default.
 
 ## SDL pin and release status
 
@@ -74,16 +79,26 @@ responded.
 - [ ] Confirm controller PID and selected SDL version in logs.
 - [ ] Confirm left/right trackpad click and tick are felt on the intended pad.
 - [ ] Confirm the 0x82 report is accepted through SDL_SendGamepadEffect.
+- [ ] Confirm the 0x81/0x83/0x84/0x85 diagnostic modes each produce the intended
+      trackpad effect and that switching back to command restores 0x82.
+- [ ] Confirm Grip Rumble enable and intensity do not change trackpad haptics.
+- [ ] Confirm left/right stick and grip touch gates activate gyro independently.
+- [ ] Confirm the accelerometer shake action is quiet at rest and triggers only
+      on deliberate movement.
+- [ ] Enable the PCM bridge and confirm 0x86 configures INT_BOTH in mode 0,
+      0x44 feedback paces output, and 0x88 reaches only the internal motors.
+- [ ] Confirm PCM stops after the idle hangover, mute, disconnect and process exit.
 - [ ] Confirm the right trigger click does not activate gyro.
-- [ ] Confirm right-stick capacitive touch still activates gyro.
-- [ ] Confirm left/right trigger clicks are distinct from stick-touch signals.
 - [ ] Confirm reconnect does not leave a motor active.
 
 ### Puck receiver
 
-- [ ] Repeat all input and haptics checks on the Puck.
+- [ ] Repeat the input, grip-rumble and haptics checks on the Puck.
 - [ ] Confirm the correct device collection is used.
 - [ ] Confirm short haptic reports reach the intended trackpad.
+- [ ] Confirm PCM configures INT_BOTH in mode 8 (8 kHz G.711 mu-law).
+- [ ] Confirm 0x44 feedback is received without overrun/underrun and 0x88 packets
+      reach the internal motors.
 - [ ] Confirm reconnect and stop behavior.
 
 ### Regression
@@ -91,6 +106,7 @@ responded.
 - [ ] SDL 3.4.20 continues to use raw HIDAPI for short Triton haptic reports.
 - [ ] XInput and DualSense input remain unchanged.
 - [ ] Existing Steam Controller mapping and intensity settings remain intact.
+- [ ] PCM bridge disabled by default and has no effect on non-Steam controllers.
 - [ ] Full Windows CI passes.
 
 ## Implemented without SDL 3.6.0
