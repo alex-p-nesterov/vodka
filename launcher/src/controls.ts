@@ -206,6 +206,12 @@ export const launchFields: LaunchFieldMeta[] = [
     max: 200,
   },
   {
+    key: 'steamPcmBridge',
+    label: 'DualSense PadHaptics to Steam Controller',
+    description: 'Experimental PCM bridge from the game haptics mix to the Steam Controller internal motors. Requires a supported USB/Puck connection.',
+    control: 'toggle',
+  },
+  {
     key: 'steamLeftEnabled',
     label: 'Enable Left Touchpad',
     description: 'Disable only the left trackpad mapper; the right pad and gyro remain independent.',
