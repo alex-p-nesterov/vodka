@@ -20,7 +20,7 @@ const HAPTIC_COMMAND_TICK: u8 = 0x01;
 const HAPTIC_COMMAND_CLICK: u8 = 0x02;
 const HAPTIC_CLICK_GAIN_DB: i8 = -14;
 const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
-const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
+const HAPTIC_SUBTLE_GAIN_DB: i8 = -2;
 const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
 /// Enabled by default; the launcher exposes a switch to disable trackpad feedback.
@@ -85,6 +85,7 @@ pub(super) struct Settings {
     right_enabled: bool,
     right_sensitivity: f32,
     haptics_enabled: bool,
+    haptic_intensity_percent: i16,
     left_haptics_enabled: bool,
     right_haptics_enabled: bool,
     gyro_enabled: bool,
@@ -115,6 +116,7 @@ impl Settings {
             right_enabled: env_bool("LARP_STEAM_RIGHT_ENABLED", true),
             right_sensitivity: env_float("LARP_STEAM_RIGHT_SENSITIVITY", 1400.0, 100.0, 6000.0),
             haptics_enabled: env_bool("LARP_STEAM_HAPTICS", HAPTICS_ENABLED_BY_DEFAULT),
+            haptic_intensity_percent: env_float("LARP_STEAM_HAPTIC_INTENSITY", 10.0, -10.0, 100.0).round() as i16,
             left_haptics_enabled: env_bool("LARP_STEAM_LEFT_HAPTICS", true),
             right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
@@ -201,6 +203,14 @@ impl HapticEffect {
 
     const fn click(gain_db: i8) -> Self {
         Self { command: HAPTIC_COMMAND_CLICK, gain_db }
+    }
+
+    /// Apply a relative amplitude percentage as a decibel offset. The
+    /// Triton command accepts integer dB, so round to the nearest dB.
+    pub(super) fn with_intensity(self, percent: i16) -> Self {
+        let scale = (1.0 + f32::from(percent.clamp(-10, 100)) / 100.0).max(0.01);
+        let offset_db = (20.0 * scale.log10()).round() as i8;
+        Self { gain_db: self.gain_db.saturating_add(offset_db).clamp(-23, 24), ..self }
     }
 }
 
@@ -564,6 +574,7 @@ mod tests {
             right_enabled: true,
             right_sensitivity: 1400.0,
             haptics_enabled: true,
+            haptic_intensity_percent: 10,
             left_haptics_enabled: true,
             right_haptics_enabled: true,
             gyro_enabled: true,

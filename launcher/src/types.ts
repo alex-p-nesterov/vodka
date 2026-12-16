@@ -70,6 +70,7 @@ export interface LaunchOptions {
   dsHaptics: boolean
   steamController: boolean
   steamHaptics: boolean
+  steamHapticIntensity: number
   steamLeftEnabled: boolean
   steamLeftMode: 'dpad' | 'analog'
   steamLeftAlgorithm: 'hybrid' | 'absolute'

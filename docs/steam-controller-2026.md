@@ -96,7 +96,7 @@ The four paddles have independent assignments: left upper, left lower, right upp
 
 ## Trackpad haptics
 
-**Status in this v0.7.6 Steam Controller update: the report encoding and failure handling are corrected; physical output remains experimental and has not been verified on USB/Puck hardware.** The `0x82` command report uses left/right indexes `0`/`1`, within its documented `-23..=24 dB` gain range. Defaults are `-3 dB` for ticks and `-14 dB` for clicks. Software tests cover the encoded bytes, but a successful host HID write does not prove that the controller produced a physical effect.
+**Status in this v0.7.6 Steam Controller update: the report encoding and failure handling are corrected; physical output remains experimental and has not been verified on USB/Puck hardware.** The `0x82` command report uses left/right indexes `0`/`1`, within its documented `-23..=24 dB` gain range. Defaults are `-2 dB` for ticks and `-14 dB` for clicks. Launcher setting **Trackpad Haptic Intensity** adjusts the gain relative to those defaults from -10% to +100% in 10% steps (default +10%; 0% preserves the current baseline). Software tests cover the encoded bytes, but a successful host HID write does not prove that the controller produced a physical effect.
 
 ### Event-generation model
 
@@ -124,7 +124,7 @@ Global and per-pad runtime flags are available:
 - `LARP_STEAM_LEFT_HAPTICS=0` disables left-pad haptics.
 - `LARP_STEAM_RIGHT_HAPTICS=0` disables right-pad haptics.
 
-`LARP_STEAM_HAPTICS` is managed by the **Steam Controller Trackpad Haptics** launcher switch and defaults to `1` in new and existing launcher configurations. Turn the switch off to disable haptics. The left/right environment flags default to `1` and can still disable an individual side for diagnostics. Enabling haptics does not guarantee physical output.
+`LARP_STEAM_HAPTICS` is managed by the **Steam Controller Trackpad Haptics** launcher switch and defaults to `1` in new and existing launcher configurations. `LARP_STEAM_HAPTIC_INTENSITY` is managed by **Trackpad Haptic Intensity**, clamped to -10..100 in 10% steps; it applies a decibel offset to each Triton effect gain. Turn the switch off to disable haptics. The left/right environment flags default to `1` and can still disable an individual side for diagnostics. Enabling haptics does not guarantee physical output.
 
 ### Intended output transport
 

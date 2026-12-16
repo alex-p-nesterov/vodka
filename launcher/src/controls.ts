@@ -172,6 +172,26 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'steamHapticIntensity',
+    label: 'Trackpad Haptic Intensity',
+    description: 'Relative to the current effect level. 0% is unchanged; positive values increase strength.',
+    control: 'select',
+    choices: [
+      ['-10', '-10%'],
+      ['0', '0% (current)'],
+      ['10', '+10%'],
+      ['20', '+20%'],
+      ['30', '+30%'],
+      ['40', '+40%'],
+      ['50', '+50%'],
+      ['60', '+60%'],
+      ['70', '+70%'],
+      ['80', '+80%'],
+      ['90', '+90%'],
+      ['100', '+100%'],
+    ],
+  },
+  {
     key: 'steamLeftEnabled',
     label: 'Enable Left Touchpad',
     description: 'Disable only the left trackpad mapper; the right pad and gyro remain independent.',
@@ -630,7 +650,7 @@ export const hdrSliderFields: string[] = ['hdr_peak_brightness', 'hdr_black_leve
 export const dualsenseFields: string[] = ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
 
 export const steamControllerFields: string[] = [
-  'steamController', 'steamHaptics', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
+  'steamController', 'steamHaptics', 'steamHapticIntensity', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
   'steamRightEnabled', 'steamRightSensitivity', 'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
   'steamGyroInvertX', 'steamGyroInvertY', 'steamGyroRightPad', 'steamGyroRightStick',
   'steamPaddleLeftTop', 'steamPaddleLeftBottom', 'steamPaddleRightTop', 'steamPaddleRightBottom',

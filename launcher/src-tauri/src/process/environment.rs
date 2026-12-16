@@ -98,6 +98,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_LIGHTBAR",
     "LARP_STEAM_CONTROLLER",
     "LARP_STEAM_HAPTICS",
+    "LARP_STEAM_HAPTIC_INTENSITY",
     "LARP_STEAM_LEFT_ENABLED",
     "LARP_STEAM_LEFT_MODE",
     "LARP_STEAM_LEFT_ALGORITHM",
@@ -485,6 +486,7 @@ pub(super) fn build(
     child
         .env("LARP_STEAM_CONTROLLER", if launch.steam_controller { "1" } else { "0" })
         .env("LARP_STEAM_HAPTICS", if launch.steam_haptics { "1" } else { "0" })
+        .env("LARP_STEAM_HAPTIC_INTENSITY", launch.steam_haptic_intensity.clamp(-10, 100).to_string())
         .env("LARP_STEAM_LEFT_ENABLED", if launch.steam_left_enabled { "1" } else { "0" })
         .env("LARP_STEAM_LEFT_MODE", &launch.steam_left_mode)
         .env("LARP_STEAM_LEFT_ALGORITHM", &launch.steam_left_algorithm)

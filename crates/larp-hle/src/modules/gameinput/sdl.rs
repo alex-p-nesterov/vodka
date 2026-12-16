@@ -987,6 +987,7 @@ impl Thread<'_> {
                         let Some(effect) = effect else {
                             continue;
                         };
+                        let effect = effect.with_intensity(steam.settings.haptic_intensity_percent);
                         match self.api.write_trackpad_haptic(handle, side, effect) {
                             Ok(_) => {
                                 if pad.haptics_write_warned {
