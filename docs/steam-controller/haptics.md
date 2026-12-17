@@ -54,13 +54,14 @@ The mapper emits sparse semantic events, not continuous rumble:
 | Initial contact without movement | None | — |
 | Stationary finger | None | — |
 
-Only left-pad click/release and D-pad sector transitions generate trackpad
-haptic events. Sector ticks are rate-limited to one per 16 input updates;
-events inside the cooldown are discarded, not queued. While the right pad is
-touched for camera control, haptics from both touchpads are suppressed.
+The left pad emits haptics only on physical click/release; left-pad movement
+and D-pad sector changes are silent. The right pad emits sparse movement ticks
+during camera control, rate-limited to one per 16 input updates. Movements
+inside the cooldown are discarded, not queued.
 
 The **Steam Controller Trackpad Haptics** switch controls the global path;
-the diagnostic `LARP_STEAM_LEFT_HAPTICS=0` flag can disable left-pad effects.
+the diagnostic `LARP_STEAM_LEFT_HAPTICS=0` flag can disable left click/release
+feedback, while `LARP_STEAM_RIGHT_HAPTICS=0` disables right-pad movement ticks.
 **Trackpad Haptic Intensity** uses +50% as its neutral point: the selectable
 range remains -10% to +100% in 10% steps (0.4x to 1.5x baseline amplitude).
 It is separate from SDL grip rumble and trigger-tone output.
