@@ -659,7 +659,7 @@ mod tests {
             haptic_intensity_percent: 50,
             left_haptics_enabled: true,
             gyro_enabled: true,
-            gyro_sensitivity: 1.0,
+            gyro_sensitivity: 5.0,
             gyro_deadzone: 0.0,
             gyro_invert_x: false,
             gyro_invert_y: false,
@@ -971,6 +971,7 @@ mod tests {
         assert_eq!(released.haptics.left, Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB)));
     }
 
+    #[test]
     fn left_haptics_can_be_disabled_globally_or_individually() {
         let mut processor = Processor::default();
         let mut s = settings();
