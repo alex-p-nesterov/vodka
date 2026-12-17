@@ -207,7 +207,7 @@ Trigger tones are finite and renewed by the SDL owner thread. A failed
 `0x83` write is retried on the next bounded renewal/update opportunity; it
 does not transfer handle ownership or block the GameInput callback.
 
-## Troubleshooting haptics
+For a source-level analysis and proposed remediation plan for missing trigger effects and dull PCM output, see [Haptics issue diagnosis and remediation](haptics-diagnostics.md).\n\n## Troubleshooting haptics
 
 - **Trackpad haptics do nothing:** enable both **Steam Controller 2026** and
   **Steam Controller Trackpad Haptics**, then restart. Check whether the log
