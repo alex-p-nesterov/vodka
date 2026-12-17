@@ -25,7 +25,7 @@ const HAPTIC_CLICK_GAIN_DB: i8 = -14;
 const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
 const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
-const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
+const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 16;
 /// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
 const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
 /// 100 ms at the 48 kHz mixer rate; keep source-side latency bounded.
@@ -388,7 +388,6 @@ pub(super) struct Processor {
     left_direction: Option<u8>,
     left_clicking: bool,
     last_sector_haptic_tick: Option<u64>,
-    left_slide: SlideFeedback,
     right_touching: bool,
     right_previous: [f32; 2],
     right_slide: SlideFeedback,
@@ -432,12 +431,10 @@ impl Processor {
             self.left_analog_reset();
             self.left_direction = None;
             self.left_clicking = false;
-            self.left_slide.reset();
         } else {
             match settings.left_mode {
                 LeftMode::Dpad => {
                     self.left_analog_reset();
-                    self.left_slide.reset();
                     let clicking = input.left.down && input.left_click;
                     if settings.haptics_enabled && settings.left_haptics_enabled {
                         if clicking && !self.left_clicking {
@@ -507,16 +504,8 @@ impl Processor {
                             pad.left_x = stick[0];
                             pad.left_y = stick[1];
                         }
-                        if haptics.left.is_none()
-                            && settings.haptics_enabled
-                            && settings.left_haptics_enabled
-                            && self.left_slide.update(input.left, self.tick)
-                        {
-                            haptics.left = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
-                        }
                     } else {
                         self.left_analog_reset();
-                        self.left_slide.reset();
                     }
                 }
             }
@@ -992,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn analog_and_camera_touchpads_haptic_on_slide_but_not_on_touch() {
+    fn camera_slide_haptics_are_emitted_only_for_the_right_touchpad() {
         let mut processor = Processor::default();
         let mut s = settings();
         s.left_mode = LeftMode::Analog;
@@ -1008,7 +997,7 @@ mod tests {
         input.left.x += 0.02;
         input.right.x += 0.02;
         let moved = processor.update(input, PadState::default(), s);
-        assert_eq!(moved.haptics.left, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
+        assert_eq!(moved.haptics.left, None);
         assert_eq!(moved.haptics.right, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
 
         let stationary = processor.update(input, PadState::default(), s);

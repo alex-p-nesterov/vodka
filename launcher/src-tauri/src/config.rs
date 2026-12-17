@@ -507,6 +507,11 @@ impl Config {
         );
         ensure!((0..=200).contains(&options.steam_grip_rumble_intensity),
             "Steam grip rumble intensity must be between 0 and 200");
+        ensure!(
+            (-10..=100).contains(&options.steam_haptic_intensity)
+                && options.steam_haptic_intensity % 10 == 0,
+            "Steam trackpad haptic intensity must be between -10 and 100 in 10-point steps"
+        );
         ensure!(matches!(options.steam_shake_action.as_str(), "none" | "gyro" | "a" | "b" | "x" | "y" | "lb" | "rb" | "view" | "menu" | "ls" | "rs"),
             "Choose a supported Steam Controller shake action");
         for action in [
