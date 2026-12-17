@@ -358,8 +358,8 @@ macro_rules! api {
 
         impl Api {
             fn bind(find: impl Fn(&CStr) -> Result<Export, String>) -> Result<Api, String> {
-                // Trackpad haptics are optional: an older or reduced SDL build
-                // must not prevent ordinary gamepad input from starting.
+                // Trackpad haptics are optional: missing HIDAPI exports must not
+                // prevent ordinary gamepad input from starting.
                 let hid = (|| -> Option<HidApi> {
                     Some(HidApi {
                         get_joystick_path_for_id: unsafe {
