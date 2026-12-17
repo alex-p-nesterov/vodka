@@ -218,7 +218,7 @@ impl Default for LaunchOptions {
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
             steam_controller: false,
-            steam_haptics: true,
+            steam_haptics: false,
             steam_haptic_intensity: 10,
             steam_grip_rumble: true,
             steam_grip_rumble_intensity: 100,
