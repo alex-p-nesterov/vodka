@@ -1,92 +1,71 @@
 # Steam Controller (2026): SDL runtime and compatibility
 
 **Status snapshot:** 2026-12-17  
-**Development branch:** `feature/dualsense-steam-pcm-bridge`
+**Development branch:** `release-candidate/steamcontroller-2`
 
-This page is the single reference for SDL-version-dependent input mapping,
-short-effect transport and runtime integrity. It consolidates the earlier SDL
-runtime options note and SDL 3.6.0 validation note.
+This page documents the only SDL runtime supported by the Steam Controller
+path in this branch, its input mapping and its output transport.
 
 See the [documentation home](README.md), [mapper and input guide](mapper.md)
 and [haptics/output reference](haptics.md).
 
-## Decision summary
+## Runtime requirement
 
-- Keep the managed/default SDL package at **3.4.20**. Its DLL and SHA-256 pin
-  are unchanged by this feature branch.
-- Do not silently substitute SDL 3.4.22, an SDL development build or a
-  locally compiled DLL. A runtime change requires provenance, ABI checks,
-  an exact hash and regression tests.
-- The code has optional runtime bindings for SDL 3.6.0+ capabilities. It uses
-  them only when the reported version and required exports are present.
-- SDL 3.6.0+ can carry supported short Triton effects `0x81`–`0x85`
-  through `SDL_SendGamepadEffect`; it does not add Triton PCM reports
-  `0x86`/`0x88`.
-- Trigger tones `0x83` and PCM remain VODKA-owned raw-HIDAPI paths on both
-  runtime paths.
+- The Steam Controller SDL path accepts **exactly SDL 3.4.20**.
+- The loader reads the version from `SDL_GetVersion` and rejects any other
+  version before initializing the gamepad service. This includes SDL 3.6.0+
+  and other 3.4.x patch releases.
+- The managed runtime remains the pinned SDL 3.4.20 package. Its binary and
+  SHA-256 pin are not changed by this branch.
+- `LARP_SDL_PATH` still selects a directory containing `SDL3.dll`; it does
+  not bypass the exact-version check or the normal runtime integrity policy.
 
-## Runtime capability matrix
+The exact version gate is intentional. Do not replace the managed DLL with
+another SDL build unless the code, package pin, provenance and regression
+coverage are updated together.
 
-| Capability | Bundled SDL 3.4.20 path | Optional SDL 3.6.0+ path |
-|---|---|---|
-| Gamepad enumeration, axes/buttons and touchpads | SDL Gamepad API | SDL Gamepad API |
-| Stick/grip capacitive contacts | MISC3–MISC6 fallback | Public Capsense API |
-| Digital trigger clicks | Not split out by the newer mapping | MISC3/MISC4 |
-| Gyro and accelerometer sensor events | SDL sensor API | SDL sensor API |
-| General rumble `0x80` | `SDL_RumbleGamepad` | `SDL_RumbleGamepad` |
-| Short trackpad reports `0x81`–`0x85` | Raw HIDAPI output handle | `SDL_SendGamepadEffect` when version/export checks pass |
-| Trigger tone report `0x83` (grip sides 3/4) | Raw HIDAPI output handle | Raw HIDAPI output handle |
-| PCM `0x86`/`0x88` | Raw HIDAPI output handle | Raw HIDAPI output handle |
+## SDL 3.4.20 input mapping
 
-The `SDL_SendGamepadEffect` symbol exists in older SDL versions too.
-VODKA therefore does not select the short-report path by symbol presence
-alone: it also checks that the reported runtime version is at least 3.6.0.
-The optional Capsense exports are checked separately.
+| Capability | SDL 3.4.20 implementation |
+|---|---|
+| Gamepad enumeration, axes/buttons and touchpads | SDL Gamepad API |
+| Left-stick capacitive contact | MISC3 button |
+| Right-stick capacitive contact | MISC4 button |
+| Left-grip capacitive contact | MISC6 button |
+| Right-grip capacitive contact | MISC5 button |
+| Digital trigger clicks | Not exposed separately; analog trigger axes are forwarded unchanged |
+| Gyro and accelerometer | SDL sensor API and timestamped sensor events |
+| General rumble `0x80` | `SDL_RumbleGamepad` |
+| Short trackpad reports `0x81`–`0x85` | Separate raw HIDAPI output handle |
+| Trigger tone report `0x83` (grip sides 3/4) | Separate raw HIDAPI output handle |
+| PCM `0x86`/`0x88` | Raw HIDAPI output handle where the PCM bridge is enabled |
 
-## Input mapping differences
+MISC3–MISC6 are used for the four stick/grip capacitive contacts. The
+Steam Controller mapper does not reinterpret MISC3/MISC4 as digital trigger
+clicks. The regular physical trackpad-click button is handled independently.
 
-| Signal | SDL 3.4.x fallback | SDL 3.6.0+ path |
-|---|---|---|
-| Left-stick touch | MISC3 | Capsense left stick |
-| Right-stick touch | MISC4 | Capsense right stick |
-| Left-grip touch | MISC6 | Capsense left grip |
-| Right-grip touch | MISC5 | Capsense right grip |
-| Left trigger click | Not exposed through this mapping | MISC3 |
-| Right trigger click | Not exposed through this mapping | MISC4 |
+## Output transport
 
-With the newer mapping, MISC3/MISC4 are digital left/right trigger-click
-buttons and the stick/grip touch signals move to the public Capsense API.
-When the newer mapping is selected but the required Capsense exports are
-missing, contact reads fail closed rather than treating a trigger click as a
-stick-touch gyro gate. The regular touchpad-click button is handled
-independently.
+Trackpad and trigger haptics use a separate output-only HIDAPI handle opened
+from the SDL joystick path:
 
-## Short Triton effect transport
+- Trackpad reports `0x81`–`0x85` are encoded by VODKA and written through
+  `SDL_hid_write`.
+- Trigger tone report `0x83` is also written through HIDAPI, but uses its
+  own grip-side values 3 (left) and 4 (right). It does not share the trackpad
+  selector table.
+- General low/high rumble continues through `SDL_RumbleGamepad`.
+- The optional HIDAPI handle is output-only. VODKA does not read report
+  `0x44` from it, avoiding competition with SDL's input reader.
 
-The normal trackpad effect is report `0x82` (tick/click); the trackpad side
-selector is zero-based (`0x00` left, `0x01` right). The diagnostic encoders
-for `0x81`, `0x84` and `0x85` are not normal launcher selections and have
-no physical acceptance evidence.
-
-- **SDL 3.4.x:** VODKA opens a separate output-only HIDAPI handle for the
-  joystick path and writes typed short reports through it.
-- **SDL 3.6.0+:** when the runtime version is at least 3.6.0 and
-  `SDL_SendGamepadEffect` is exported, supported short reports are sent
-  through SDL's already-open gamepad handle.
-- **Trigger `0x83`:** remains raw HIDAPI on both paths. It addresses grip
-  actuators with its own side values 3 (left) and 4 (right), so it must not
-  reuse the trackpad selector table.
-- **PCM `0x86`/`0x88`:** remains raw HIDAPI on both paths; these reports are
-  not part of SDL's short-effect whitelist.
-
-The extra HIDAPI handle is output-only. VODKA does not read report `0x44`
-from it, avoiding competition with SDL's input reader. A failed trackpad
-write retains the optional handle and retries on a later semantic event.
-Output-handle failure must not disable normal controller input.
+A failed trackpad or trigger write is retried on a later eligible event or
+renewal. Failure to open or write the optional output handle must not disable
+ordinary controller input.
 
 ## PCM compatibility boundary
 
-The PCM bridge is independent of `SDL_SendGamepadEffect`. It submits
+The PCM bridge is independent of SDL's short-effect APIs; this branch does
+not bind `SDL_SendGamepadEffect`. Where PCM output is enabled, it submits
 `0x86` stream configuration and fixed-size `0x88` sample packets through
 the raw HIDAPI output handle:
 
@@ -106,33 +85,25 @@ Steam Controller (2026)**. The Steam Controller mapper, trackpad haptics,
 trigger haptics and PCM bridge are independent switches. They default off for
 new/missing settings.
 
-The launcher does **not** currently provide an SDL version selector or a
-side-by-side experimental SDL 3.6.0 package for this feature. The bundled
-runtime remains the pinned 3.4.20 package. `LARP_SDL_PATH` is an existing
-runtime override that names a directory, not a DLL filename. Setting it does
-not make an arbitrary DLL verified or supported.
+The launcher does not provide an SDL version selector. The managed runtime
+remains the pinned 3.4.20 package. `LARP_SDL_PATH` can select a different
+directory, but the code still rejects a DLL whose reported version is not
+exactly 3.4.20. Do not weaken the runtime integrity mechanism or substitute a
+custom DLL without updating its provenance and hash.
 
-Do not overwrite the managed SDL package, change its hash pin or weaken the
-runtime integrity mechanism as part of testing a custom SDL build. Record the
-custom runtime's exact source revision, build provenance, reported version
-and SHA-256.
-
-## Requirements before changing the bundled SDL version
+## Requirements before changing the SDL runtime
 
 1. Confirm the exact SDL source commit/release and Windows x64 build provenance.
 2. Record the DLL's SHA-256 and add it through the normal runtime integrity
    mechanism; do not weaken hash verification.
-3. Verify that optional function signatures and struct layouts match the
-   selected binary.
-4. Run both SDL 3.4.20 fallback tests and SDL 3.6.0+ Capsense/trigger-click
-   tests.
-5. Test short-report routing and PCM raw-HID output separately on USB and Puck.
+3. Update the version gate and review all SDL ABI bindings against the selected
+   release.
+4. Test gamepad enumeration, touchpads, MISC3–MISC6 contacts, gyro and rumble.
+5. Test trackpad and trigger raw-HID output separately on USB and Puck/Nereid.
 6. Run the full Windows CI workflow and existing XInput/DualSense regressions.
 
 ## References
 
-- [SDL PR #16398](https://github.com/libsdl-org/SDL/pull/16398)
 - [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
-- [SDL SendGamepadEffect](https://wiki.libsdl.org/SDL3/SDL_SendGamepadEffect)
-- [SDL Gamepad Capsense types](https://wiki.libsdl.org/SDL3/SDL_GamepadCapSenseType)
-- [SDL 3.6.0 implementation/validation notes](https://github.com/alex-p-nesterov/vodka/commit/83af3e4222b1274b2b78808120844a463b1457c5)
+- [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
+- [SDL HIDAPI](https://wiki.libsdl.org/SDL3/CategoryHIDAPI)
