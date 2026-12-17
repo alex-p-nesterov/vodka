@@ -184,7 +184,7 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'select',
     choices: [
       ['-10', '-10%'],
-      ['0', '0% (current)'],
+      ['0', '0%'],
       ['10', '+10%'],
       ['20', '+20%'],
       ['30', '+30%'],
@@ -703,9 +703,14 @@ export const stickFields: string[] = [
 ]
 
 export const steamControllerFields: string[] = [
-  'steamController', 'steamHaptics', 'steamTriggerHaptics', 'steamHapticIntensity', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
-  'steamRightEnabled', 'steamRightSensitivity', 'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
+  'steamController', 'steamHaptics', 'steamTriggerHaptics', 'steamHapticIntensity',
+  'steamGripRumble', 'steamGripRumbleIntensity',
+  'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
+  'steamRightEnabled', 'steamRightSensitivity',
+  'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
   'steamGyroInvertX', 'steamGyroInvertY', 'steamGyroRightPad', 'steamGyroRightStick',
+  'steamGyroLeftStick', 'steamGyroLeftGrip', 'steamGyroRightGrip',
+  'steamShakeAction',
   'steamPaddleLeftTop', 'steamPaddleLeftBottom', 'steamPaddleRightTop', 'steamPaddleRightBottom',
 ]
 
