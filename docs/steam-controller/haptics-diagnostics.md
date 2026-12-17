@@ -48,6 +48,15 @@ The report encoder currently uses a fixed 185 Hz tone, 250 ms duration,
 and side 3/4 for left/right grip. It renews an active tone every 150 ms.
 A zero level stops renewal and lets the finite tone expire.
 
+The side values are not an obvious encoding mistake: community protocol
+references map 0x83 side 3 to the left internal actuator and side 4 to the
+right internal actuator. The same side numbers mean something different in
+other report families, so do not substitute the 0x82 trackpad selectors or
+the 0x86 PCM target values. These mappings remain reverse-engineered and
+must still be confirmed on each supported transport. The fixed 185 Hz tone
+and 250 ms duration are current implementation choices, not proven optimal
+values for trigger-derived effects.
+
 ### 1.2 The important missing source path
 
 DualSense has another trigger-effect source. The PlayStation integration
@@ -89,7 +98,29 @@ it must be confirmed by tracing actual calls and values in the affected game.
   timestamp even when a write fails. A failed write is therefore retried at
   the next eligible renewal/update interval, not immediately.
 
-### 1.4 Proposed fix
+### 1.4 GameInput capability advertisement is a startup snapshot
+
+There is a second, independent source-side gate. When the GameInput Hub is
+created, each virtual Device builds its DeviceInfo once. The pad's
+rumble_motors mask is 0xF (four channels) only when PlayStation trigger hooks
+are configured or the Steam trigger route is requested; otherwise it is 0x3
+(two general rumble channels). The Hub does not recalculate this mask when a
+launcher setting changes later.
+
+This means a process that starts with both DualSense trigger hooks and the
+Steam Trigger Haptics option disabled can advertise only the two ordinary
+rumble channels. Enabling Steam Trigger Haptics after that point cannot
+retroactively change what the game already discovered. The Steam route also
+requires both LARP_STEAM_CONTROLLER and LARP_STEAM_TRIGGER_HAPTICS at startup.
+Treat these as launch-time settings and restart the game/process after
+changing them.
+
+This is not proof that the capability snapshot is the cause on every setup:
+in the usual Auto PlayStation configuration, the PlayStation hook may already
+cause the four-channel mask to be advertised. Log the actual mask at Hub
+creation rather than inferring it from the visible launcher toggle.
+
+### 1.5 Proposed fix
 
 **A. Instrument before changing behavior**
 
@@ -197,6 +228,28 @@ The current bridge also does not expose a per-sink peak/RMS meter, clipped
 sample count, dropped-frame count or stream-buffer status. That makes
 subjective tuning difficult to reproduce.
 
+There is also a source-visible packet-rate risk. The SDL owner thread ticks
+every 1 ms, and the PCM state sends at most one packet per tick. With the
+current minimum periods, an ideal 1 ms polling clock can service USB's
+1.875 ms deadline only at 2 ms intervals, and the Puck's 3.875 ms deadline
+only at 4 ms intervals. That corresponds to approximately 7.5 kHz for USB
+(15 frames / 2 ms) and 7.75 kHz for Puck (31 frames / 4 ms), below the
+8 kHz producer rate. Real thread-scheduling jitter can make the intervals
+longer. This is a calculated risk from the 1 ms tick and the current scheduler,
+not a measured hardware trace; it should be confirmed by packet timestamps.
+
+If sustained input is produced at 8 kHz while the sink drains at the lower
+effective rate, the pending queue can grow until its 320-frame limit is
+reached, after which the oldest samples are discarded. Conversely,
+packetization fills missing frames with silence rather than waiting for a
+complete packet, so an underrun can be rendered as an abrupt silent segment.
+Both cases can disturb attack timing and tactile continuity.
+
+There are two bounded producer-side loss points as well: the 48 kHz source
+queue drops its oldest frame when it reaches 4,800 frames, and the mixer
+callback drops a submitted block if its non-blocking try_lock fails. Neither
+loss path currently contributes to a user-visible aggregate counter.
+
 ### 2.3 Proposed fix: a dedicated Steam DSP chain
 
 Do not change the DualSense gain or its existing WASAPI path to compensate
@@ -227,17 +280,23 @@ Recommended implementation:
    community implementation documents a fourth-order Butterworth before
    sinc resampling and a hardware-measured 250 Hz starting cutoff; treat
    that as a useful test reference, not a universal value or specification.
-4. **Preserve transients.** Measure attack and decay before adding compression.
+4. **Correct the packet clock.** Replace the 1 ms polling-quantized deadline
+   with a high-resolution monotonic/QPC scheduler that can sustain the true
+   1.875 ms USB and 3.875 ms Puck intervals without drift. Keep the existing
+   SDL/HID ownership boundary; do not solve pacing by blocking the mixer
+   callback. Add a bounded sample-debt/queue-watermark policy and count every
+   zero-padded packet and dropped frame.
+5. **Preserve transients.** Measure attack and decay before adding compression.
    Use a short, controlled envelope/limiter if peaks need protection; avoid
    smoothing that makes impacts even softer.
-5. **Per-transport calibration.** Calibrate USB s16 first, then Puck/Nereid
+6. **Per-transport calibration.** Calibrate USB s16 first, then Puck/Nereid
    μ-law separately. Keep the same semantic input but allow transport-specific
    gain/limiter profiles if measurements justify them.
-6. **Expose diagnostics.** Record source and post-DSP peak, RMS, crest factor,
+7. **Expose diagnostics.** Record source and post-DSP peak, RMS, crest factor,
    clipping, queue drops, packet send cadence and stream arm/disarm events.
    Keep the audio callback non-blocking and do not move HID writes out of the
    SDL owner thread.
-7. **Check stream flow control safely.** The Triton protocol has a stream
+8. **Check stream flow control safely.** The Triton protocol has a stream
    status report `0x44`. Do not read it from the second HID handle if that
    competes with SDL's input reader; if needed, route status through the
    existing SDL-owned input path or leave it out until ownership is clear.

@@ -18,7 +18,8 @@ on physical hardware.
 2. [Haptics and output transport](haptics.md) — current feature matrix,
    general rumble, trackpad effects, trigger-to-grip emulation, PadHaptics PCM,
    software evidence and physical validation checklist.
-3. [Haptics issue diagnosis and remediation](haptics-diagnostics.md) — why trigger effects can be absent, why the DualSense PCM bridge can sound dull, and the proposed diagnostic/fix plan.\n4. [SDL runtime compatibility](runtime.md) — SDL 3.4.20 baseline, optional
+3. [Haptics issue diagnosis and remediation](haptics-diagnostics.md) — why trigger effects can be absent, why the DualSense PCM bridge can sound dull, and the proposed diagnostic/fix plan.
+4. [SDL runtime compatibility](runtime.md) — SDL 3.4.20 baseline, optional
    SDL 3.6.0+ APIs, input-map differences, output transport boundaries and
    runtime integrity requirements.
 5. [Shared controller haptics architecture](shared-haptics-architecture.md) —
