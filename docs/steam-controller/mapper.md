@@ -58,9 +58,9 @@ The relevant switches are independent:
 | **Steam Controller Trigger Haptics** | Routes the game's separate L2/R2 rumble channels to the matching grip-side haptic actuator | Off |
 
 **Trackpad Haptic Intensity** uses +50% as the neutral point (no gain change).
-The selectable range remains -10% to +100% in 10% steps. Right-pad camera
-movement is intentionally silent; left click and sector feedback remain
-available when the right pad is not active.
+The selectable range remains -10% to +100% in 10% steps. The left pad emits
+haptics only on physical click/release; left-pad movement and sector changes
+are silent. The right pad emits sparse movement ticks during camera control.
 
 The input settings on this page also include left-pad mode and sensitivity,
 right-pad camera sensitivity, gyro settings and rear-paddle assignments.
