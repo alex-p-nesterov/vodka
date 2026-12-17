@@ -1,7 +1,7 @@
 # Steam Controller (2026 / Triton)
 
 > **Status updated: 2026-12-17.** This guide describes the implementation on
-> `release-candidate/steamcontroller-2`. It distinguishes implemented software
+> `release-candidate/steamcontroller-3`. It distinguishes implemented software
 > paths from effects that have not been confirmed on physical hardware.
 >
 > Related pages:
@@ -69,16 +69,19 @@ New configurations and older configurations that do not contain the
 preserved; therefore, an existing configuration with trackpad haptics already
 set to `true` remains enabled until the user turns it off.
 
-### Controls that are not currently exposed on this page
+### Grip rumble and accelerometer controls
 
-The runtime has a general SDL rumble path for Triton and configuration fields
-for grip-rumble scaling. However, the current Controller settings field list
-does not display separate **Grip Rumble** enable/intensity controls. Do not
-assume those are currently configurable from the launcher UI.
+The Controller settings page exposes **Grip Rumble** and **Grip Rumble
+Intensity**. They gate and scale the ordinary SDL low/high rumble path for the
+Steam Controller; they are separate from trackpad haptics and trigger-to-grip
+tone emulation. The defaults are enabled and 100% scaling. The physical
+actuator mapping of the low/high channels remains unverified.
 
-The accelerometer shake-action parser also exists in the runtime, but a
-user-facing **Accelerometer Shake Action** control is not currently displayed
-on this page. Its default action is none.
+**Accelerometer Shake Action** is also configurable in the launcher and
+defaults to **Off**. Selecting an action enables SDL accelerometer sampling.
+A deliberate shake can emit the selected gamepad button; selecting **Gyro
+while shaking** opens a temporary gyro activation gate, which still requires
+**Gyroscope Camera** to be enabled.
 
 ## Input architecture
 
