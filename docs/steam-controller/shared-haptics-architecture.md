@@ -84,7 +84,7 @@ are not necessarily active simultaneously: each backend still requires its
 own device, route and settings. A successful HID write is not evidence that
 the expected physical actuator responded. USB and Puck hardware validation
 remains outstanding; see
-[`steam-controller-haptics-roadmap.md`](haptics.md)
+[haptics validation checklist](haptics.md)
 for the current validation checklist and evidence boundary.
 
 The shared GameInput entry points and routing are in

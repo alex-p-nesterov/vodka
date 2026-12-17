@@ -38,7 +38,7 @@ an arbitrary SDL DLL. The runtime package is SHA-256 pinned, and this branch
 does not update its binary or hash. The code can detect selected SDL 3.6.0+
 APIs at runtime, but that is a compatibility path—not a bundled or launcher-
 managed SDL 3.6.0 package. See
-[SDL runtime compatibility](steam-controller-haptics-implementation-options.md).
+[SDL runtime compatibility](runtime.md).
 
 VODKA loads `SDL3.dll` from its runtime folder or from the directory named by
 `LARP_SDL_PATH`. The latter is a directory, not a DLL filename. Any custom
@@ -192,4 +192,4 @@ The Bluetooth Flydigi Direwolf 2 test concerns the existing XInput path, not
 the Steam Controller Bluetooth mode.
 
 The full Windows workflow is not currently recorded as green. See the dated
-CI snapshot in the [haptics status note](steam-controller-haptics-roadmap.md).
+CI snapshot in the [haptics status note](haptics.md).

@@ -96,7 +96,7 @@ the raw HIDAPI output handle:
 - Puck/Nereid sends 8 kHz stereo G.711 μ-law samples.
 
 The sample queue, conversion, packet cadence and stream arm/disarm behavior
-are documented in [Haptics and output transport](haptics.md#dualSense-padhaptics-pcm-bridge).
+are documented in [Haptics and output transport](haptics.md#dualsense-padhaptics-pcm-bridge).
 No SDL short-effect API is used for PCM.
 
 ## Launcher and runtime integrity
