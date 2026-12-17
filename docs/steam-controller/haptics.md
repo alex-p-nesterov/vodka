@@ -22,16 +22,13 @@ See the [documentation home](README.md) for the feature overview, the
 | Trackpad effects (`0x82`) | Semantic click/tick generation, typed report encoding, optional output transport and intensity | Event and report tests | Not verified on USB/Puck |
 | Trigger rumble emulation (`0x83`) | GameInput L2/R2 plus native PlayStation vibration program (`0x26`) translated to grip tone; native resistance modes (`0x21`/`0x25`) are explicitly not emulated | Channel sanitization, effect-to-amplitude mapping, encoder and renewal tests | Experimental; not verified on USB/Puck |
 | Alternate trackpad reports (`0x81`, `0x84`, `0x85`) | Typed diagnostic encoders; `0x82` remains normal default; `0x83` is used by the separate grip-tone route | Encoder tests | No physical confirmation |
-| PCM bridge (`0x86`/`0x88`) | Disabled in this trigger-only RC; no per-device PCM state or PCM sink is created | Not applicable in this branch |
 | SDL 3.6.0+ compatibility | Optional short-effect and Capsense API bindings | Unit/compile coverage | No managed or bundled 3.6.0 runtime is selected by this branch |
 
 ## Shared rules and output ownership
 
 The regular SDL rumble path, trackpad reports and trigger tones are independent
-output paths. This trigger-only RC does not create or arm a Steam PCM stream.
-Steam Controller output calls and raw HIDAPI writes remain on the SDL polling
-thread that owns the device handles. The game's mixer callback only submits
-samples to a bounded, non-blocking queue; it never performs HID I/O.
+output paths. Steam Controller output calls and raw HIDAPI writes remain on
+the SDL polling thread that owns the device handles.
 
 The global feedback gate can clear pending trigger levels.
 Disconnect, stop and teardown must not leave trigger tones active. The exact
@@ -64,7 +61,7 @@ Events inside the cooldown are discarded, not queued for a later burst.
 The **Steam Controller Trackpad Haptics** switch controls the global path.
 Left/right diagnostic environment flags can disable one side independently.
 **Trackpad Haptic Intensity** converts a relative multiplier into an integer
-dB offset; it is separate from SDL grip rumble and PCM sample amplitude.
+dB offset; it is separate from SDL grip rumble and trigger-tone output.
 
 ### Trackpad output transport
 
@@ -187,86 +184,6 @@ A successful HID write only confirms that the host accepted the report; the
 physical effect still requires USB/Puck hardware validation. This switch is
 separate from trackpad haptics and general low/high rumble.
 
-## DualSense PadHaptics PCM bridge (disabled in this RC)
-
-This branch intentionally does not create a Steam PCM sink. The
-**DualSense PadHaptics to Steam Controller** setting cannot enable PCM output
-in this RC. The game's existing DualSense PadHaptics output path is unchanged. It copies source mix buffers; it does
-not read samples back from a physical DualSense. The capture hook fans the
-same source frames to the existing DualSense ring/WASAPI player and, when a
-Steam PCM sink is active, to a separate Steam queue.
-
-There is no Steam DSP or Triton `0x86`/`0x88` output path in this branch.
-
-PadHaptics stereo float (48 kHz)
-→ bounded source queue
-→ persistent 48-tap low-pass FIR
-→ 6:1 decimation to 8 kHz
-→ Steam-only gain
-→ soft-knee limiter
-→ signed 16-bit samples
-→ USB s16 or Puck/Nereid μ-law conversion
-→ 0x88 packets.
-
-The source queue is capped at 4,800 stereo frames (about 100 ms at 48 kHz).
-The producer executes in the mixer callback and uses try_lock; it never
-performs HID I/O or waits for the SDL output handle. Non-finite samples become
-silence and source samples are clamped to [-1, 1]. If the queue is full, the
-oldest frame is removed. If try_lock fails, the submitted callback block is
-dropped. Neither loss path currently increments a visible counter.
-
-The SDL-owned TritonPcmState keeps a 48-frame per-channel FIR history across
-mixer callbacks. Filtering precedes every-sixth-frame decimation, so this is
-no longer the old six-sample arithmetic average. Stream teardown, idle
-disarm and output failure reset filter history. The FIR is a software
-anti-aliasing stage, not a hardware-measured actuator equalizer; its response
-and its suitability for each transport/controller still need measurement.
-
-Steam gain is independent of the DualSense WASAPI gain:
-
-| Parameter | Value |
-|---|---|
-| Environment setting | LARP_STEAM_PCM_GAIN_DB |
-| Default | +6 dB |
-| Accepted range | -12 dB to +18 dB (values are clamped) |
-| Limiter | Linear below 0.85; soft-knee tanh shaping above 0.85, bounded to 1.0 |
-
-The setting is read when the per-device Triton PCM state is constructed.
-Reconnect the pad or restart the process after changing it. It does not alter
-LARP_HAPTICS_GAIN_DB or the DualSense WASAPI path.
-
-The PCM configuration uses report 0x86, target value 2 (INT_BOTH), then
-fixed-size 64-byte 0x88 packets:
-
-| Connection | Mode | Encoding | Frames per packet | Nominal packet period |
-|---|---:|---|---:|---:|
-| USB (0x1302) | 0 | 8 kHz stereo signed 16-bit little-endian | 15 | 1.875 ms |
-| Puck / Nereid (0x1304 / 0x1305) | 8 | 8 kHz stereo G.711 μ-law | 31 | 3.875 ms |
-
-The left and right channel regions are stored separately in each report.
-The stream is disarmed before arming, waits 10 ms before the enable report,
-and disarms after a two-second content hangover. An output failure requests
-stop, clears pending/filter state and enters a 250 ms retry backoff. The
-implementation does not read status report 0x44 through the secondary HID
-handle because that could consume reports intended for SDL's input reader.
-
-**Known packet-clock limitation:** the SDL owner thread polls at 1 ms and
-sends at most one PCM packet per poll tick. With ideal 1 ms ticks, a 1.875 ms
-USB deadline is serviced at roughly 2 ms intervals (15 frames / 2 ms =
-7.5 kHz), and a 3.875 ms Puck deadline at roughly 4 ms intervals
-(31 frames / 4 ms = 7.75 kHz). Both are below the 8 kHz producer rate.
-Actual scheduling jitter can make the intervals longer. This is a source-level
-throughput risk, not a measured hardware result. The pending queue is capped
-at 320 output frames; when full, old frames are dropped. Packet construction
-fills missing frames with silence, so an underrun can also produce a silent
-segment. A high-resolution scheduler and queue/drop telemetry remain open work.
-
-**PCM is opt-in and experimental.** It requires **Steam Controller 2026**, the
-PCM Bridge switch, a recognized USB/Puck device and an open raw HIDAPI output
-handle. It is independent of trackpad and trigger haptics. The source is the
-game's PadHaptics software mix; it is not a validated DualSense-to-Valve
-hardware protocol conversion.
-
 ### Trigger write retry behavior
 
 Trigger tones are finite and renewed by the SDL owner thread. A failed
@@ -287,7 +204,6 @@ For the implementation walkthrough, source-level code review and remaining risks
   open raw HID output handle. Native Pad Apply vibration also needs the
   PlayStation trigger hook to be active; otherwise only scalar L2/R2 fallback
   can drive Steam. Resistance/weapon programs are not emulated.
-- **PCM output:** intentionally unavailable in `release-candidate/dualsense-trigger-only`. Use the separate PCM-enabled RC if that output path is required.
 
 
 ## CI and verification evidence
@@ -335,19 +251,8 @@ separately; success on one transport is not evidence for the other.
 - [ ] Test left-trigger-only and right-trigger-only reports independently.
 - [ ] Confirm side 3 and side 4 drive the intended left/right grip actuators.
 - [ ] Test level changes, sustained renewal, zero/release tail and rapid retrigger.
-- [ ] Check interaction with general rumble, trackpad haptics and the PCM bridge.
+- [ ] Check interaction with general rumble and trackpad haptics.
 - [ ] Repeat separately on USB and Puck/Nereid; record firmware and report bytes.
-
-### PCM
-
-- [ ] Confirm output report `0x86` disables the target, waits and then arms
-      target 2 in mode 0 (USB) or mode 8 (Puck).
-- [ ] Verify `0x88` packet length, sample ordering, silence padding and cadence.
-- [ ] Measure end-to-end latency and stale-sample behavior under load.
-- [ ] Confirm that only the internal grip pair responds.
-- [ ] Test idle disarm, mute, HID write failure, backoff/retry, hot-plug and
-      process exit.
-- [ ] Confirm that the PCM output does not compete with SDL input reports.
 
 ### Regression and release gates
 

@@ -1,7 +1,7 @@
 # Steam Controller (2026 / Triton)
 
 > **Status updated: 2026-12-17.** This guide describes the implementation on
-> `feature/dualsense-steam-pcm-bridge`. It distinguishes implemented software
+> `release-candidate/dualsense-trigger-only`. It distinguishes implemented software
 > paths from effects that have not been confirmed on physical hardware.
 >
 > Related pages:
@@ -56,7 +56,6 @@ The relevant switches are independent:
 | **Steam Controller 2026** | Enables the Triton input mapper | Off |
 | **Steam Controller Trackpad Haptics** | Enables discrete trackpad click/tick feedback | Off |
 | **Steam Controller Trigger Haptics** | Routes the game's separate L2/R2 rumble channels to the matching grip-side haptic actuator | Off |
-| **DualSense PadHaptics to Steam Controller** | Enables the experimental PCM bridge to the internal grip pair | Off |
 
 **Trackpad Haptic Intensity** adjusts the relative level of the discrete
 trackpad effects. Its default is +10%; 0% leaves the baseline gain unchanged.
@@ -97,7 +96,7 @@ The data path is:
 4. `gameinput/steam.rs` applies the configured mapper.
 5. The normal input path receives the virtual pad state; relative camera
    movement is added to VODKA's look accumulator, not sent as OS cursor motion.
-6. Discrete trackpad effects and PCM samples use separate output paths.
+6. Discrete trackpad effects use the Steam-specific output path.
 
 The SDL event queue is configured to enable only gamepad sensor-update events.
 The polling thread drains at most four batches of 64 events per poll and keeps
@@ -182,8 +181,7 @@ together. Device removal clears per-device state.
 
 Software tests cover D-pad sectors/click gating, analog-stick math, touchpad
 camera deltas, gyro gates/timestamps, paddle mapping, sensor-sample selection,
-haptic event selection, report encoders, queue bounds, PCM packet layout,
-downsampling and μ-law conversion. These tests do not exercise physical
+haptic event selection, report encoders and queue bounds. These tests do not exercise physical
 actuators.
 
 The Steam Controller non-haptic input path has previously been reported as

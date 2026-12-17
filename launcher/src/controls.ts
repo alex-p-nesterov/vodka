@@ -212,12 +212,6 @@ export const launchFields: LaunchFieldMeta[] = [
     max: 200,
   },
   {
-    key: 'steamPcmBridge',
-    label: 'DualSense PadHaptics to Steam Controller',
-    description: 'Experimental PCM bridge from the game haptics mix to Steam Controller internal motors. Requires Steam Controller mapping and a supported USB/Puck connection.',
-    control: 'toggle',
-  },
-  {
     key: 'steamLeftEnabled',
     label: 'Enable Left Touchpad',
     description: 'Disable only the left trackpad mapper; the right pad and gyro remain independent.',
@@ -709,7 +703,7 @@ export const stickFields: string[] = [
 ]
 
 export const steamControllerFields: string[] = [
-  'steamController', 'steamHaptics', 'steamTriggerHaptics', 'steamHapticIntensity', 'steamPcmBridge', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
+  'steamController', 'steamHaptics', 'steamTriggerHaptics', 'steamHapticIntensity', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
   'steamRightEnabled', 'steamRightSensitivity', 'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
   'steamGyroInvertX', 'steamGyroInvertY', 'steamGyroRightPad', 'steamGyroRightStick',
   'steamPaddleLeftTop', 'steamPaddleLeftBottom', 'steamPaddleRightTop', 'steamPaddleRightBottom',

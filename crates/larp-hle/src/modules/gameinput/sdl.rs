@@ -22,7 +22,6 @@
 //! its joystick code makes message-only windows, which no enumeration of
 //! windows lists.
 
-use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -890,7 +889,7 @@ struct Pad {
     steam: Option<SteamPad>,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
-    /// Separate HID output handle for trackpad, trigger and optional PCM haptics.
+    /// Separate HID output handle for trackpad and trigger haptics.
     haptics: Option<HidDevice>,
     /// Suppress repeated warnings until a trackpad output write succeeds again.
     haptics_write_warned: bool,
@@ -904,15 +903,6 @@ struct SteamPad {
     settings: super::steam::Settings,
     gyro_enabled: bool,
     accelerometer_enabled: bool,
-    pcm: Option<TritonPcmState>,
-}
-
-#[derive(Clone, Copy)]
-enum TritonPcmPhase {
-    Disarmed,
-    WaitingToArm(Instant),
-    Armed,
-    Backoff(Instant),
 }
 
 /// Optional GameInput L2/R2 to grip-tone route for Triton.
@@ -968,236 +958,6 @@ impl TritonTriggerHaptics {
             }
         }
     }
-}
-
-/// Experimental DualSense PadHaptics -> Triton internal-motor PCM sink.
-/// USB uses 8 kHz signed 16-bit; the Puck uses 8 kHz G.711 mu-law.
-const TRITON_PCM_DECIMATION: usize = 6;
-const TRITON_PCM_FIR: [f32; 48] = [-0.0009312890, -0.0006610567, -0.0002046823, 0.0005364452, 0.0015980219, 0.0028605729, 0.0039970062, 0.0044965334, 0.0037802087, 0.0013929368, -0.0027736785, -0.0082938323, -0.0141242653, -0.0186758636, -0.0200543343, -0.0164383708, -0.0065207665, 0.0100896409, 0.0326103120, 0.0590521832, 0.0864445134, 0.1112904032, 0.1301689312, 0.1403604305, 0.1403604305, 0.1301689312, 0.1112904032, 0.0864445134, 0.0590521832, 0.0326103120, 0.0100896409, -0.0065207665, -0.0164383708, -0.0200543343, -0.0186758636, -0.0141242653, -0.0082938323, -0.0027736785, 0.0013929368, 0.0037802087, 0.0044965334, 0.0039970062, 0.0028605729, 0.0015980219, 0.0005364452, -0.0002046823, -0.0006610567, -0.0009312890];
-
-fn steam_pcm_gain() -> f32 {
-    let db = std::env::var("LARP_STEAM_PCM_GAIN_DB")
-        .ok()
-        .and_then(|value| value.trim().parse::<f32>().ok())
-        .filter(|value| value.is_finite())
-        .unwrap_or(6.0)
-        .clamp(-12.0, 18.0);
-    10.0f32.powf(db / 20.0)
-}
-
-fn soft_clip_pcm(sample: f32) -> f32 {
-    if !sample.is_finite() {
-        return 0.0;
-    }
-    let magnitude = sample.abs();
-    if magnitude <= 0.85 {
-        return sample;
-    }
-    let shaped = 0.85 + 0.15 * ((magnitude - 0.85) / 0.15).tanh();
-    sample.signum() * shaped.min(1.0)
-}
-
-struct TritonPcmState {
-    mode: u8,
-    frames_per_packet: usize,
-    packet_period: Duration,
-    history: [[f32; 2]; 48],
-    history_index: usize,
-    input_count: usize,
-    gain: f32,
-    pending: VecDeque<[i16; 2]>,
-    phase: TritonPcmPhase,
-    last_content: Option<Instant>,
-    last_packet: Instant,
-}
-
-impl TritonPcmState {
-    fn new(puck: bool) -> Self {
-        Self {
-            mode: if puck { 8 } else { 0 },
-            frames_per_packet: if puck { 31 } else { 15 },
-            packet_period: if puck { Duration::from_micros(3_875) } else { Duration::from_micros(1_875) },
-            history: [[0.0; 2]; 48],
-            history_index: 0,
-            input_count: 0,
-            gain: steam_pcm_gain(),
-            pending: VecDeque::with_capacity(320),
-            phase: TritonPcmPhase::Disarmed,
-            last_content: None,
-            last_packet: Instant::now(),
-        }
-    }
-
-    fn ingest(&mut self, frames: &[[f32; 2]]) {
-        let now = Instant::now();
-        for frame in frames {
-            self.history[self.history_index] = [
-                if frame[0].is_finite() { frame[0] } else { 0.0 },
-                if frame[1].is_finite() { frame[1] } else { 0.0 },
-            ];
-            self.history_index = (self.history_index + 1) % TRITON_PCM_FIR.len();
-            self.input_count += 1;
-            if self.input_count < TRITON_PCM_DECIMATION {
-                continue;
-            }
-            self.input_count = 0;
-            let mut filtered = [0.0f32; 2];
-            for (tap, coefficient) in TRITON_PCM_FIR.iter().enumerate() {
-                let index = (self.history_index + TRITON_PCM_FIR.len() - 1 - tap)
-                    % TRITON_PCM_FIR.len();
-                filtered[0] += self.history[index][0] * coefficient;
-                filtered[1] += self.history[index][1] * coefficient;
-            }
-            let left = soft_clip_pcm(filtered[0] * self.gain);
-            let right = soft_clip_pcm(filtered[1] * self.gain);
-            if left.abs().max(right.abs()) > 0.001 {
-                self.last_content = Some(now);
-            }
-            if self.pending.len() >= 320 {
-                self.pending.pop_front();
-            }
-            self.pending.push_back([
-                (left * 32767.0).round() as i16,
-                (right * 32767.0).round() as i16,
-            ]);
-        }
-    }
-
-    fn reset_filter(&mut self) {
-        self.history = [[0.0; 2]; 48];
-        self.history_index = 0;
-        self.input_count = 0;
-    }
-
-    fn config_report(&self, operation: u8) -> [u8; 4] {
-        [0x86, operation, 2, if operation == 2 { self.mode } else { 0 }]
-    }
-
-    fn write_config(&self, hid: HidApi, handle: HidDevice, operation: u8) -> bool {
-        // Output report 0x86: byte 2 selects INT_BOTH (both grip actuators).
-        let report = self.config_report(operation);
-        // SAFETY: the raw HID handle is owned by this SDL thread; report is a
-        // four-byte output-only Triton stream configuration.
-        let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
-        hid_write_succeeded(written, report.len())
-    }
-
-    fn packet(&mut self) -> [u8; 64] {
-        let mut report = [0u8; 64];
-        report[0] = 0x88;
-        if self.mode == 0 {
-            report[1] = 30;
-            for index in 0..self.frames_per_packet {
-                let frame = self.pending.pop_front().unwrap_or([0, 0]);
-                let left = frame[0].to_le_bytes();
-                let right = frame[1].to_le_bytes();
-                let offset = 2 + index * 2;
-                report[offset..offset + 2].copy_from_slice(&left);
-                let right_offset = 33 + index * 2;
-                report[right_offset..right_offset + 2].copy_from_slice(&right);
-            }
-        } else {
-            report[1] = 31;
-            for index in 0..self.frames_per_packet {
-                let frame = self.pending.pop_front().unwrap_or([0, 0]);
-                report[2 + index] = linear_to_mulaw(frame[0]);
-                report[33 + index] = linear_to_mulaw(frame[1]);
-            }
-        }
-        report
-    }
-
-    fn tick(&mut self, hid: Option<HidApi>, handle: Option<HidDevice>) {
-        let (Some(hid), Some(handle)) = (hid, handle) else { return };
-        const HANGOVER: Duration = Duration::from_secs(2);
-        const ARM_DELAY: Duration = Duration::from_millis(10);
-        const RETRY_DELAY: Duration = Duration::from_millis(250);
-        let now = Instant::now();
-        let recent = self.last_content.is_some_and(|last| now.saturating_duration_since(last) < HANGOVER);
-        match self.phase {
-            TritonPcmPhase::Disarmed if recent => {
-                if self.write_config(hid, handle, 1) {
-                    self.phase = TritonPcmPhase::WaitingToArm(now + ARM_DELAY);
-                } else {
-                    self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
-                    tracing::warn!("Steam Controller PCM: failed to stop a previous stream before arming");
-                }
-            }
-            TritonPcmPhase::WaitingToArm(at) if now >= at => {
-                if recent && self.write_config(hid, handle, 2) {
-                    self.phase = TritonPcmPhase::Armed;
-                    self.last_packet = now;
-                    tracing::info!(mode = self.mode, "Steam Controller PCM stream armed");
-                } else {
-                    self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
-                    tracing::warn!("Steam Controller PCM: stream configuration failed");
-                }
-            }
-            TritonPcmPhase::WaitingToArm(_) => {}
-            TritonPcmPhase::Backoff(at) if now >= at && recent => {
-                self.phase = TritonPcmPhase::Disarmed;
-            }
-            TritonPcmPhase::Backoff(at) if now >= at => {
-                self.phase = TritonPcmPhase::Disarmed;
-            }
-            TritonPcmPhase::Backoff(_) => {}
-            TritonPcmPhase::Armed if !recent => {
-                let _ = self.write_config(hid, handle, 1);
-                self.phase = TritonPcmPhase::Disarmed;
-                self.pending.clear();
-                self.reset_filter();
-                tracing::info!("Steam Controller PCM stream disarmed after idle hangover");
-            }
-            TritonPcmPhase::Armed => {
-                // Use a monotonic fixed-rate pacer. Do not read 0x44 from this
-                // second HID handle: doing so can consume controller input
-                // reports that SDL is reading on its own handle. The reverse-
-                // engineered status report is not required for the 0x88 stream.
-                // Submit at most one packet per 1 ms SDL tick to avoid bursts.
-                if now.saturating_duration_since(self.last_packet) >= self.packet_period {
-                    let report = self.packet();
-                    // SAFETY: the handle and fixed-size 0x88 report belong to this SDL thread.
-                    let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
-                    if !hid_write_succeeded(written, report.len()) {
-                        let _ = self.write_config(hid, handle, 1);
-                        self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
-                        self.pending.clear();
-                        self.reset_filter();
-                        tracing::warn!(written, "Steam Controller PCM: HID output failed; stream stopped");
-                    } else {
-                        // Anchor the next interval to this send attempt. If
-                        // the thread was delayed, do not burst through old deadlines.
-                        self.last_packet = now;
-                    }
-                }
-            }
-            TritonPcmPhase::Disarmed => {}
-        }
-    }
-
-    fn stop(&mut self, hid: Option<HidApi>, handle: Option<HidDevice>) {
-        if matches!(self.phase, TritonPcmPhase::Armed | TritonPcmPhase::WaitingToArm(_)) {
-            if let (Some(hid), Some(handle)) = (hid, handle) {
-                let _ = self.write_config(hid, handle, 1);
-            }
-        }
-        self.phase = TritonPcmPhase::Disarmed;
-        self.pending.clear();
-        self.reset_filter();
-        self.last_content = None;
-    }
-}
-
-fn linear_to_mulaw(sample: i16) -> u8 {
-    const BIAS: i32 = 0x84;
-    const CLIP: i32 = 32_635;
-    const SEGMENT_ENDS: [i32; 8] = [0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF, 0x3FFF, 0x7FFF];
-    let value = i32::from(sample);
-    let sign = if value < 0 { 0x80 } else { 0 };
-    let magnitude = value.abs().min(CLIP) + BIAS;
-    let segment = SEGMENT_ENDS.iter().position(|end| magnitude <= *end).unwrap_or(7);
-    let mantissa = (magnitude >> (segment + 3)) & 0x0F;
-    !(sign | ((segment as i32) << 4) | mantissa) as u8
 }
 
 /// A pad's state as SDL gives it: our button bits, the axes.
@@ -1342,7 +1102,6 @@ impl Thread<'_> {
         self.read();
         self.rumble();
         self.trigger_haptics();
-        self.pcm();
     }
 
     /// Closes the pads that went, opens those that came.
@@ -1359,12 +1118,7 @@ impl Thread<'_> {
                 continue;
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
-            let mut pad = self.pads[slot].take().expect("checked above");
-            if let Some(steam) = pad.steam.as_mut() {
-                if let Some(pcm) = steam.pcm.as_mut() {
-                    pcm.stop(self.api.hid, pad.haptics);
-                }
-            }
+            let pad = self.pads[slot].take().expect("checked above");
             if let Some(handle) = pad.haptics {
                 self.api.close_haptics(handle);
             }
@@ -1442,9 +1196,6 @@ impl Thread<'_> {
                     settings: self.steam_settings,
                     gyro_enabled,
                     accelerometer_enabled,
-                    // This trigger-only RC deliberately has no Steam PCM sink.
-                    // Keep the shared DualSense PadHaptics path untouched.
-                    pcm: None,
                 })
             } else {
                 None
@@ -1591,25 +1342,6 @@ impl Thread<'_> {
         }
     }
 
-    /// Feeds the optional DualSense PadHaptics mix to one connected Triton
-    /// output. The PCM queue is drained only by this SDL-owning thread.
-    fn pcm(&mut self) {
-        let sink = self.pads.iter().position(|pad| {
-            pad.as_ref().is_some_and(|pad| {
-                pad.haptics.is_some()
-                    && pad.steam.as_ref().is_some_and(|steam| steam.pcm.is_some())
-            })
-        });
-        super::steam::set_pcm_consumer_active(sink.is_some());
-        let Some(slot) = sink else { return };
-        let Some(pad) = self.pads[slot].as_mut() else { return };
-        let Some(steam) = pad.steam.as_mut() else { return };
-        let Some(pcm) = steam.pcm.as_mut() else { return };
-        let frames = super::steam::take_pcm_samples(2_048);
-        pcm.ingest(&frames);
-        pcm.tick(self.api.hid, pad.haptics);
-    }
-
     /// Sends the speeds the title asked for, and again those held (a request
     /// for an empty slot is dropped, as XInput's fails); 0, 0 stops.
     fn rumble(&mut self) {
@@ -1656,13 +1388,7 @@ impl Thread<'_> {
 
     /// Closes the pads and stops SDL.
     fn stop(&mut self) {
-        super::steam::set_pcm_consumer_active(false);
-        for mut pad in self.pads.iter_mut().filter_map(Option::take) {
-            if let Some(steam) = pad.steam.as_mut() {
-                if let Some(pcm) = steam.pcm.as_mut() {
-                    pcm.stop(self.api.hid, pad.haptics);
-                }
-            }
+        for pad in self.pads.iter_mut().filter_map(Option::take) {
             if let Some(handle) = pad.haptics {
                 self.api.close_haptics(handle);
             }
@@ -1797,70 +1523,6 @@ mod tests {
     }
 
     #[test]
-    fn triton_pcm_config_targets_both_grips_and_uses_transport_mode() {
-        let usb = TritonPcmState::new(false);
-        assert_eq!(usb.config_report(1), [0x86, 1, 2, 0]);
-        assert_eq!(usb.config_report(2), [0x86, 2, 2, 0]);
-
-        let puck = TritonPcmState::new(true);
-        assert_eq!(puck.config_report(1), [0x86, 1, 2, 0]);
-        assert_eq!(puck.config_report(2), [0x86, 2, 2, 8]);
-    }
-
-    #[test]
-    fn triton_pcm_packet_keeps_left_and_right_channels_in_separate_regions() {
-        let mut usb = TritonPcmState::new(false);
-        usb.pending.push_back([0x1234, -0x1234]);
-        let report = usb.packet();
-        assert_eq!(report[0], 0x88);
-        assert_eq!(report[1], 30);
-        assert_eq!(&report[2..4], &0x1234_i16.to_le_bytes());
-        assert_eq!(&report[33..35], &(-0x1234_i16).to_le_bytes());
-
-        let mut puck = TritonPcmState::new(true);
-        puck.pending.push_back([0x1234, -0x1234]);
-        let report = puck.packet();
-        assert_eq!(report[0], 0x88);
-        assert_eq!(report[1], 31);
-        assert_eq!(report[2], linear_to_mulaw(0x1234));
-        assert_eq!(report[33], linear_to_mulaw(-0x1234));
-    }
-
-    #[test]
-    fn triton_pcm_packets_have_fixed_64_byte_layout_and_silence_padding() {
-        let mut usb = TritonPcmState::new(false);
-        let report = usb.packet();
-        assert_eq!(report.len(), 64);
-        assert_eq!(report[0], 0x88);
-        assert_eq!(report[1], 30);
-        assert!(report[2..].iter().all(|byte| *byte == 0));
-
-        let mut puck = TritonPcmState::new(true);
-        let report = puck.packet();
-        assert_eq!(report.len(), 64);
-        assert_eq!(report[0], 0x88);
-        assert_eq!(report[1], 31);
-        assert!(report[2..].iter().all(|byte| *byte == 0xFF));
-    }
-
-    #[test]
-    fn triton_pcm_downsampling_produces_the_expected_packet_frame_count() {
-        let mut usb = TritonPcmState::new(false);
-        usb.ingest(&vec![[0.5, -0.5]; 90]);
-        assert_eq!(usb.pending.len(), 15);
-        let mut puck = TritonPcmState::new(true);
-        puck.ingest(&vec![[0.5, -0.5]; 186]);
-        assert_eq!(puck.pending.len(), 31);
-    }
-
-    #[test]
-    fn triton_pcm_mulaw_has_expected_silence_and_polarity() {
-        assert_eq!(linear_to_mulaw(0), 0xFF);
-        assert_eq!(linear_to_mulaw(32_767), 0x80);
-        assert_eq!(linear_to_mulaw(-32_767), 0x00);
-    }
-
-    #[test]
     fn explicit_native_wins_over_sdl_without_changing_other_modes() {
         use super::super::playstation::Mode;
         for sdl in [false, true] {
@@ -1922,34 +1584,5 @@ mod tests {
         assert_eq!(steam_trigger_level(released, 0.9), 0.0);
     }
 
-    #[test]
-    fn steam_pcm_soft_limiter_is_finite_bounded_and_linear_below_knee() {
-        assert_eq!(soft_clip_pcm(f32::NAN), 0.0);
-        assert_eq!(soft_clip_pcm(f32::INFINITY), 0.0);
-        assert_eq!(soft_clip_pcm(0.5), 0.5);
-        assert_eq!(soft_clip_pcm(-0.5), -0.5);
-        assert!(soft_clip_pcm(4.0) <= 1.0);
-        assert!(soft_clip_pcm(-4.0) >= -1.0);
-        assert!(soft_clip_pcm(4.0) > 0.99);
-        assert!(soft_clip_pcm(-4.0) < -0.99);
-    }
-
-    #[test]
-    fn steam_pcm_fir_is_unity_gain_and_keeps_state_across_callbacks() {
-        let sum: f32 = TRITON_PCM_FIR.iter().sum();
-        assert!((sum - 1.0).abs() < 1e-5);
-
-        let mut pcm = TritonPcmState::new(false);
-        pcm.gain = 1.0;
-        pcm.ingest(&[[0.25, -0.25]; 3]);
-        assert!(pcm.pending.is_empty());
-        assert_eq!(pcm.input_count, 3);
-        pcm.ingest(&[[0.25, -0.25]; 3]);
-        assert_eq!(pcm.pending.len(), 1);
-        assert_eq!(pcm.input_count, 0);
-        pcm.reset_filter();
-        assert_eq!(pcm.input_count, 0);
-        assert_eq!(pcm.history, [[0.0; 2]; 48]);
-    }
 
 }

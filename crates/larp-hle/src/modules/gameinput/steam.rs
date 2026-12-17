@@ -5,9 +5,7 @@
 //! deltas, and semantic finite haptic events. The SDL thread translates those
 //! events into the narrowly allowlisted Triton pad-tick output report.
 
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::{A, B, DOWN, LEFT, LEFT_SHOULDER, LEFT_STICK, MENU, PadState, RIGHT, RIGHT_SHOULDER, RIGHT_STICK, UP, VIEW, X, Y};
@@ -28,81 +26,6 @@ const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 16;
 /// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
 const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
-/// 100 ms at the 48 kHz mixer rate; keep source-side latency bounded.
-const PCM_INPUT_CAPACITY: usize = 4_800;
-static PCM_BRIDGE_REQUESTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-    env_bool("LARP_STEAM_PCM_BRIDGE", false)
-});
-static PCM_CONSUMER_ACTIVE: AtomicBool = AtomicBool::new(false);
-static PCM_INPUT: Mutex<VecDeque<[f32; 2]>> = Mutex::new(VecDeque::new());
-
-/// Latest GameInput SetRumble L2/R2 levels. They are independent of whether a
-/// PlayStation controller is currently connected; Triton can consume them too.
-static TRIGGER_RUMBLE_LEVELS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
-
-fn normalized_trigger_level(level: f32) -> f32 {
-    if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 }
-}
-
-pub(super) fn set_trigger_rumble_levels(left: f32, right: f32) {
-    TRIGGER_RUMBLE_LEVELS[0].store(normalized_trigger_level(left).to_bits(), Ordering::Release);
-    TRIGGER_RUMBLE_LEVELS[1].store(normalized_trigger_level(right).to_bits(), Ordering::Release);
-}
-
-pub(super) fn clear_trigger_rumble_levels() {
-    set_trigger_rumble_levels(0.0, 0.0);
-}
-
-pub(super) fn trigger_rumble_levels() -> [f32; 2] {
-    if !super::Feedback::current().enabled() {
-        return [0.0; 2];
-    }
-    [
-        f32::from_bits(TRIGGER_RUMBLE_LEVELS[0].load(Ordering::Acquire)),
-        f32::from_bits(TRIGGER_RUMBLE_LEVELS[1].load(Ordering::Acquire)),
-    ]
-}
-
-pub(super) fn pcm_bridge_requested() -> bool {
-    enabled() && *PCM_BRIDGE_REQUESTED
-}
-
-/// The SDL thread owns the PCM sink. The mixer hook only submits while a sink
-/// is connected, and uses try_lock so an audio callback never waits on USB I/O.
-pub(super) fn set_pcm_consumer_active(active: bool) {
-    PCM_CONSUMER_ACTIVE.store(active, Ordering::Release);
-    if !active {
-        clear_pcm_samples();
-    }
-}
-
-pub(super) fn push_pcm_samples(left: &[f32], right: &[f32]) {
-    if !PCM_CONSUMER_ACTIVE.load(Ordering::Acquire) {
-        return;
-    }
-    let Ok(mut queue) = PCM_INPUT.try_lock() else { return };
-    for (&l, &r) in left.iter().zip(right.iter()) {
-        if queue.len() == PCM_INPUT_CAPACITY {
-            queue.pop_front();
-        }
-        let sample = [
-            if l.is_finite() { l.clamp(-1.0, 1.0) } else { 0.0 },
-            if r.is_finite() { r.clamp(-1.0, 1.0) } else { 0.0 },
-        ];
-        queue.push_back(sample);
-    }
-}
-
-pub(super) fn take_pcm_samples(max_frames: usize) -> Vec<[f32; 2]> {
-    let mut queue = PCM_INPUT.lock().unwrap_or_else(|e| e.into_inner());
-    let count = max_frames.min(queue.len());
-    queue.drain(..count).collect()
-}
-
-pub(super) fn clear_pcm_samples() {
-    PCM_INPUT.lock().unwrap_or_else(|e| e.into_inner()).clear();
-}
-
 pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
 }
@@ -188,7 +111,6 @@ pub(super) struct Settings {
     pub grip_rumble_intensity_percent: i16,
     pub haptic_report: HapticReportKind,
     pub haptic_script_id: u8,
-    pub pcm_bridge_enabled: bool,
     trigger_haptics_enabled: bool,
     gyro_enabled: bool,
     gyro_sensitivity: f32,
@@ -229,7 +151,6 @@ impl Settings {
             grip_rumble_intensity_percent: env_float("LARP_STEAM_GRIP_RUMBLE_INTENSITY", 100.0, 0.0, 200.0).round() as i16,
             haptic_report: HapticReportKind::from_env(),
             haptic_script_id: env_string("LARP_STEAM_HAPTIC_SCRIPT").and_then(|v| v.trim().parse::<u8>().ok()).filter(|v| (1..=16).contains(v)).unwrap_or(3),
-            pcm_bridge_enabled: *PCM_BRIDGE_REQUESTED,
             trigger_haptics_enabled: env_bool("LARP_STEAM_TRIGGER_HAPTICS", false),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
             gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 1.0, 0.05, 5.0),
@@ -262,10 +183,6 @@ impl Settings {
 
     pub fn accelerometer_enabled(&self) -> bool {
         self.enabled && self.shake_action != PaddleAction::None
-    }
-
-    pub fn pcm_bridge_enabled(&self) -> bool {
-        self.enabled && self.pcm_bridge_enabled
     }
 
     /// GameInput's independent L2/R2 rumble channels become local grip-side tones.
@@ -786,7 +703,6 @@ mod tests {
             grip_rumble_intensity_percent: 100,
             haptic_report: HapticReportKind::Command,
             haptic_script_id: 3,
-            pcm_bridge_enabled: false,
             trigger_haptics_enabled: false,
             paddles: [PaddleAction::None; 4],
         }
@@ -1273,26 +1189,6 @@ mod tests {
         assert!(!is_device(0x28DE, 0x1303)); // Bluetooth is outside the USB/Puck first stage.
         assert!(!is_device(0x054C, 0x1302));
         assert!(!is_device(0x28DE, 0x1205));
-    }
-
-    #[test]
-    fn pcm_input_queue_sanitizes_samples_and_drops_oldest_at_capacity() {
-        clear_pcm_samples();
-        set_pcm_consumer_active(true);
-
-        push_pcm_samples(&[f32::NAN, 2.0], &[-2.0, f32::INFINITY]);
-        assert_eq!(take_pcm_samples(2), vec![[0.0, -1.0], [1.0, 0.0]]);
-
-        let count = PCM_INPUT_CAPACITY + 1;
-        let left: Vec<f32> = (0..count).map(|index| index as f32 / count as f32).collect();
-        let right: Vec<f32> = left.iter().map(|sample| -*sample).collect();
-        push_pcm_samples(&left, &right);
-        let queued = take_pcm_samples(count);
-        assert_eq!(queued.len(), PCM_INPUT_CAPACITY);
-        assert_eq!(queued[0], [left[1], right[1]]);
-
-        set_pcm_consumer_active(false);
-        assert!(take_pcm_samples(1).is_empty());
     }
 
     #[test]
