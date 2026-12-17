@@ -1683,6 +1683,8 @@ export default {
   "Left Stick Click": "Нажатие левого стика",
   "Right Stick Click": "Нажатие правого стика",
   "Steam Controller 2026": "Steam Controller 2026",
+  "DualSense PadHaptics to Steam Controller": "Передача PadHaptics DualSense на Steam Controller",
+  "Experimental PCM bridge from the game haptics mix to Steam Controller internal motors. Requires Steam Controller mapping and a supported USB/Puck connection.": "Экспериментальный PCM-мост от игрового микшера тактильной отдачи к внутренним моторам Steam Controller. Требуются включённый режим Steam Controller и поддерживаемое USB/Puck-подключение.",
   "Enable the SDL3 input mapper for Valve Triton controllers. Steam Client is not required at runtime.": "Включает обработчик ввода SDL3 для контроллера Valve Triton. Клиент Steam не требуется во время игры.",
   "Enable Left Touchpad": "Включить левую сенсорную панель",
   "Disable only the left trackpad mapper; the right pad and gyro remain independent.": "Отключает только обработку левой панели; правая панель и гироскоп продолжают работать независимо.",
