@@ -1,7 +1,7 @@
 # Steam Controller (2026): haptics and output transport
 
 **Status snapshot:** 2026-12-17  
-**Release candidate:** `release-candidate/dualsense-trigger-only`
+**Release candidate:** `release-candidate/steamcontroller-2`
 
 This is the canonical reference for all Steam Controller output paths. It
 separates software implementation, protocol assumptions, automated tests and
@@ -22,7 +22,7 @@ See the [documentation home](README.md) for the feature overview, the
 | Trackpad effects (`0x82`) | Semantic click/tick generation, typed report encoding, optional output transport and intensity | Event and report tests | Not verified on USB/Puck |
 | Trigger rumble emulation (`0x83`) | GameInput L2/R2 plus native PlayStation vibration program (`0x26`) translated to grip tone; native resistance modes (`0x21`/`0x25`) are explicitly not emulated | Channel sanitization, effect-to-amplitude mapping, encoder and renewal tests | Experimental; not verified on USB/Puck |
 | Alternate trackpad reports (`0x81`, `0x84`, `0x85`) | Typed diagnostic encoders; `0x82` remains normal default; `0x83` is used by the separate grip-tone route | Encoder tests | No physical confirmation |
-| SDL 3.6.0+ compatibility | Optional short-effect and Capsense API bindings | Unit/compile coverage | No managed or bundled 3.6.0 runtime is selected by this branch |
+| SDL runtime | Exact 3.4.20 version gate; raw HIDAPI output for trackpad/trigger effects | Static version gate and report-encoding coverage | Requires the pinned SDL 3.4.20 runtime |
 
 ## Shared rules and output ownership
 
@@ -68,10 +68,9 @@ It is separate from SDL grip rumble and trigger-tone output.
 
 ### Trackpad output transport
 
-For a runtime at SDL 3.6.0 or newer, when `SDL_SendGamepadEffect` is present,
-the code sends short Triton reports through SDL's opened gamepad handle.
-Otherwise, the SDL 3.4.x fallback opens a separate HIDAPI output handle for
-the joystick path and writes the typed report.
+This branch accepts only SDL 3.4.20. Trackpad effects are written through a
+separate output-only HIDAPI handle opened from the joystick path; there is no
+SDL 3.6+ short-effect route.
 
 The default command report is `0x82`:
 
@@ -235,12 +234,11 @@ separately; success on one transport is not evidence for the other.
 
 ### Trackpad effects
 
-- [ ] Confirm the output-capable HID collection or SDL effect route.
+- [ ] Confirm the output-capable HID collection and raw HIDAPI handle.
 - [ ] Verify left and right `0x82` click/tick effects independently.
 - [ ] Confirm selector, command, gain and stop/release behavior.
 - [ ] Test quick contact/release, fast slides, cooldown and stationary touch.
 - [ ] Check that failed writes do not break input and that retries recover.
-- [ ] Test the SDL 3.6.0+ SDL-owned path separately from the 3.4.20 raw-HID path.
 
 ### General rumble / grips
 
@@ -269,10 +267,9 @@ separately; success on one transport is not evidence for the other.
 ## References
 
 SDL:
-- [SDL PR #16398](https://github.com/libsdl-org/SDL/pull/16398)
 - [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
-- [SDL SendGamepadEffect](https://wiki.libsdl.org/SDL3/SDL_SendGamepadEffect)
-- [SDL Gamepad Capsense types](https://wiki.libsdl.org/SDL3/SDL_GamepadCapSenseType)
+- [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
+- [SDL HIDAPI](https://wiki.libsdl.org/SDL3/CategoryHIDAPI)
 
 Community protocol research (not official Valve specifications):
 - [PadForge: Steam Controller haptics internals](https://padforge.org/docs/reference/steam-controller-haptics-internals/)
