@@ -2,7 +2,7 @@
 
 **Canonical documentation set**  
 **Status snapshot:** 2026-12-17  
-**Release candidate:** `release-candidate/dualsense-trigger-only`
+**Release candidate:** `release-candidate/steamcontroller-2`
 
 This folder is the single documentation home for VODKA's experimental
 Windows-first mapper for Valve's 2026 Steam Controller (Triton). Use this
@@ -19,9 +19,8 @@ on physical hardware.
    general rumble, trackpad effects, trigger-to-grip emulation,
    software evidence and physical validation checklist.
 3. [Haptics implementation and code review](haptics-diagnostics.md) — trigger-source routing, code-level limitations and remaining validation work.
-4. [SDL runtime compatibility](runtime.md) — SDL 3.4.20 baseline, optional
-   SDL 3.6.0+ APIs, input-map differences, output transport boundaries and
-   runtime integrity requirements.
+4. [SDL runtime compatibility](runtime.md) — exact SDL 3.4.20 runtime
+   requirement, input mapping, raw-HID output transport and runtime integrity.
 5. [Shared controller haptics architecture](shared-haptics-architecture.md) —
    common effect routing across DualSense and Steam Controller, per-device
    backends and migration invariants.
@@ -45,10 +44,10 @@ Native Steam Controller Bluetooth PID `0x1303` is not enabled. Linux support
 is not claimed. This does not disable ordinary Bluetooth XInput-compatible
 controllers.
 
-The managed/bundled SDL runtime remains **3.4.20**, with its existing pinned
-package and SHA-256. SDL 3.6.0+ is an optional runtime-detected compatibility
-path only; this project branch does not bundle or manage an SDL 3.6.0 package.
-See [runtime compatibility](runtime.md) before testing a custom SDL DLL.
+The supported SDL runtime is **exactly 3.4.20**. The SDL loader rejects any
+other reported version, including 3.6.0+, before starting the gamepad service.
+The managed package and SHA-256 pin remain unchanged. See
+[runtime compatibility](runtime.md).
 
 ## Current feature status
 
@@ -58,7 +57,7 @@ See [runtime compatibility](runtime.md) before testing a custom SDL DLL.
 | General rumble `0x80` | Existing SDL low/high rumble path | Exact physical actuator mapping unverified |
 | Trackpad effects `0x82` | Semantic click/tick events and typed report path | Not validated on USB/Puck |
 | Trigger haptics `0x83` | GameInput L2/R2 plus native DualSense vibration programs (`0x26`) mapped to finite grip-side tones; resistance modes are not emulated | Translation and report tests added; not validated on USB/Puck |
-| SDL 3.6.0+ compatibility | Optional Capsense and short-effect bindings | No managed/bundled 3.6.0 runtime |
+| SDL runtime | Exact 3.4.20 version gate; MISC3–MISC6 contact mapping and raw HIDAPI haptics | Requires the pinned 3.4.20 runtime |
 
 Do not treat a successful SDL/HID write, encoder test or CI unit test as proof
 that a physical actuator responded. Output support remains experimental until
