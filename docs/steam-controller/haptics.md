@@ -111,94 +111,163 @@ grip control.
 
 ## Trigger rumble / grip-side haptics
 
-The **Steam Controller Trigger Haptics** switch routes the two trigger-specific
-levels from the game's GameInput `SetRumble` call to Triton's corresponding
-grip-side haptic actuators. The call carries four floats: low/high general
-rumble plus independent left/right trigger channels. VODKA now captures the
-last two independently of whether a PlayStation controller is connected; the
-DualSense path continues to consume them separately when enabled.
+The **Steam Controller Trigger Haptics** switch enables a Triton grip-tone
+route with two possible sources:
 
-For each nonzero channel the SDL polling thread sends a typed `0x83` tone
-report through the secondary raw HIDAPI output handle:
+1. GameInput's independent left/right trigger-rumble channels from
+   SetRumble(low, high, leftTrigger, rightTrigger).
+2. Native PlayStation trigger programs captured from the title's Pad::Apply
+   list and exposed by playstation::triggers().
+
+The current data flow is:
+
+- gameinput.rs::set_rumble stores L2/R2 values in the Steam atomics regardless
+  of whether a PlayStation controller is connected. When the PlayStation route
+  is active, the same values also update its scalar trigger state.
+- playstation.rs::capture keeps the latest native program per trigger.
+  playstation::triggers() resolves each side independently: a native program
+  takes precedence on that side; otherwise it uses the scalar GameInput level.
+- sdl.rs::Thread::trigger_haptics reads that resolved PlayStation state plus
+  the raw Steam scalar fallback, translates the result per side and sends
+  Triton 0x83 tone reports on the SDL polling thread.
+
+The current source-to-Triton translation is deliberately narrow:
+
+| PlayStation trigger state | Steam result |
+|---|---|
+| No encoded program (mode 0) | Use the scalar GameInput L2/R2 fallback |
+| Release (0x05) | Stop renewing the grip tone |
+| Vibration (0x26) | Decode the active-zone bitmask and packed amplitudes; use the strongest active zone as the tone gain |
+| Resistance / feedback (0x21) or weapon (0x25) | Do not pretend resistance is vibration; emit a once-per-process warning and stop that side's tone |
+| Other/unrecognized mode | Use the scalar fallback |
+
+For native vibration, the strongest active zone is decoded from the ten-zone
+mask and the packed 3-bit amplitudes, then normalized to 0..1. The source
+frequency byte is **not** translated yet. Triton still receives the fixed
+185 Hz carrier, 250 ms finite duration and the existing per-side report
+mapping:
 
 | Field | Value |
 |---|---|
-| Report ID | `0x83` (tone) |
-| Side | `3` left grip, `4` right grip |
-| Gain | The channel level mapped to -23..0 dB |
-| Carrier | 185 Hz |
+| Report ID | 0x83 (tone) |
+| Side | 3 left grip, 4 right grip |
+| Gain | Scalar level or decoded native amplitude mapped to -23..0 dB |
+| Carrier | 185 Hz (fixed; not sourced from the PlayStation effect) |
 | Duration | 250 ms |
 
-The report is renewed every 150 ms while the channel stays active. A changed
-level can update after a 30 ms minimum gap. Once a channel reaches zero, VODKA
-stops renewing it and the finite firmware tone expires naturally (up to
-250 ms release tail). Left and right channels are encoded and scheduled
-independently. Writes stay on the SDL polling thread; this path does not add
-Steamworks or Steam Input as a runtime dependency.
+Active tones are renewed every 150 ms. A changed gain can be sent after a
+30 ms minimum gap. Once a channel reaches zero, VODKA stops renewing it and
+the finite firmware tone expires naturally (up to a 250 ms release tail).
+A failed write is retried on a later eligible renewal/update opportunity.
+Writes remain on the SDL owner thread.
 
-This is **trigger-rumble emulation**, not adaptive-trigger resistance and not
-a motor physically mounted inside either trigger. Each trigger channel drives
-the corresponding grip-side haptic actuator. The controller does not provide
-DualSense-style adaptive trigger travel/resistance through this path. The
-report layout and grip side values follow the independently reverse-engineered
-Triton tone implementation in
-[FlexInput](https://github.com/x-iso/FlexInput/blob/main/crates/devices/src/steam_haptics.rs);
-this is community protocol research, not an official Valve application API.
+**Important source gates:**
 
-The switch requires **Steam Controller 2026** and defaults off for new
-configurations and older configurations missing the field. A successful HID
-write only confirms that the host accepted the report; the physical effect
-still requires USB/Puck hardware validation. This switch is separate from
-trackpad haptics, general low/high rumble and the PadHaptics PCM bridge.
+- Steam output requires both **Steam Controller 2026** and
+  **Steam Controller Trigger Haptics**, plus a supported USB/Puck/Nereid PID
+  (0x1302, 0x1304, 0x1305) and an opened raw HIDAPI output handle.
+- Native Pad::Apply programs are available only while the PlayStation
+  trigger hook is enabled and its runtime source is active. In Auto, the
+  PlayStation effect accessor requires a connected PlayStation pad; when that
+  source is inactive, the Steam route can still use GameInput L2/R2 fallback.
+- The GameInput DeviceInfo rumble-channel mask is created with the Hub:
+  0xF advertises low/high/L2/R2 if PlayStation hooks or the Steam trigger
+  route are configured, otherwise 0x3 exposes only low/high. Changing the
+  relevant launch settings after Hub creation does not rebuild this snapshot;
+  restart the process after changing them.
+- The native PlayStation source is shared state, not a per-Steam-device
+  association. If several supported Steam pads have the trigger route active,
+  the same resolved left/right values are sent to each of them.
+
+This remains **trigger-to-grip haptic emulation**, not adaptive-trigger
+resistance and not a motor physically mounted inside either trigger. Steam
+does not reproduce trigger travel, breakpoints or resistance curves. The
+0x83 report layout and grip side values are based on community reverse
+engineering, not an official Valve application specification.
+
+A successful HID write only confirms that the host accepted the report; the
+physical effect still requires USB/Puck hardware validation. This switch is
+separate from trackpad haptics, general low/high rumble and the PadHaptics PCM
+bridge.
 
 ## DualSense PadHaptics PCM bridge
 
 The **DualSense PadHaptics to Steam Controller** launcher switch enables an
-experimental path from the game's software `PadHaptics` mixer submix to the
-Triton's two internal grip actuators. It copies the game's stereo mix buffers;
-it does not read samples back from a physical DualSense controller. When the
-bridge is enabled, it requests the mixer capture hook independently of
-whether a PlayStation controller is present.
+experimental path from the game's software PadHaptics stereo submix to
+Triton's two internal grip actuators. It copies source mix buffers; it does
+not read samples back from a physical DualSense. The capture hook fans the
+same source frames to the existing DualSense ring/WASAPI player and, when a
+Steam PCM sink is active, to a separate Steam queue.
 
-The path is:
+The current Steam DSP and output path is:
 
-`PadHaptics stereo float (48 kHz) → six-sample averaging/downsample to 8 kHz
-→ signed 16-bit samples → USB/Puck format conversion → 0x88 HID packets`
+PadHaptics stereo float (48 kHz)
+→ bounded source queue
+→ persistent 48-tap low-pass FIR
+→ 6:1 decimation to 8 kHz
+→ Steam-only gain
+→ soft-knee limiter
+→ signed 16-bit samples
+→ USB s16 or Puck/Nereid μ-law conversion
+→ 0x88 packets.
 
-The producer runs in the mixer's callback and uses a non-blocking queue.
-Inputs are sanitized (non-finite samples become silence and values are
-clamped), and the source queue is capped at 4,800 stereo frames (about 100 ms
-at 48 kHz). The SDL polling thread owns the HID output and packet scheduler.
-The pending 8 kHz output queue is also bounded.
+The source queue is capped at 4,800 stereo frames (about 100 ms at 48 kHz).
+The producer executes in the mixer callback and uses try_lock; it never
+performs HID I/O or waits for the SDL output handle. Non-finite samples become
+silence and source samples are clamped to [-1, 1]. If the queue is full, the
+oldest frame is removed. If try_lock fails, the submitted callback block is
+dropped. Neither loss path currently increments a visible counter.
 
-The PCM configuration uses output report `0x86`, target value `2`
-(`INT_BOTH`, both internal/grip actuators), followed by fixed-size 64-byte
-`0x88` packets:
+The SDL-owned TritonPcmState keeps a 48-frame per-channel FIR history across
+mixer callbacks. Filtering precedes every-sixth-frame decimation, so this is
+no longer the old six-sample arithmetic average. Stream teardown, idle
+disarm and output failure reset filter history. The FIR is a software
+anti-aliasing stage, not a hardware-measured actuator equalizer; its response
+and its suitability for each transport/controller still need measurement.
+
+Steam gain is independent of the DualSense WASAPI gain:
+
+| Parameter | Value |
+|---|---|
+| Environment setting | LARP_STEAM_PCM_GAIN_DB |
+| Default | +6 dB |
+| Accepted range | -12 dB to +18 dB (values are clamped) |
+| Limiter | Linear below 0.85; soft-knee tanh shaping above 0.85, bounded to 1.0 |
+
+The setting is read when the per-device Triton PCM state is constructed.
+Reconnect the pad or restart the process after changing it. It does not alter
+LARP_HAPTICS_GAIN_DB or the DualSense WASAPI path.
+
+The PCM configuration uses report 0x86, target value 2 (INT_BOTH), then
+fixed-size 64-byte 0x88 packets:
 
 | Connection | Mode | Encoding | Frames per packet | Nominal packet period |
 |---|---:|---|---:|---:|
-| USB (`0x1302`) | 0 | 8 kHz stereo signed 16-bit little-endian | 15 | 1.875 ms |
-| Puck / Nereid (`0x1304` / `0x1305`) | 8 | 8 kHz stereo G.711 μ-law | 31 | 3.875 ms |
+| USB (0x1302) | 0 | 8 kHz stereo signed 16-bit little-endian | 15 | 1.875 ms |
+| Puck / Nereid (0x1304 / 0x1305) | 8 | 8 kHz stereo G.711 μ-law | 31 | 3.875 ms |
 
-The 64-byte packet stores left and right channel regions separately. The
-pacer uses a monotonic clock, sends no more than one packet per 1 ms polling
-tick and anchors the next interval to the send attempt. The nominal periods
-are minimum intervals; scheduler or HID delays can make the actual period
-longer. The implementation does not read report `0x44` through the secondary
-HID handle, because doing so could consume reports intended for SDL's input
-reader.
-
+The left and right channel regions are stored separately in each report.
 The stream is disarmed before arming, waits 10 ms before the enable report,
 and disarms after a two-second content hangover. An output failure requests
-stop, clears pending/decimator state and enters a 250 ms retry backoff. Stop,
-idle and teardown clear buffered samples. These timing and protocol details
-are based on reverse-engineered/community references and software behavior;
-they have not been confirmed on physical USB/Puck hardware.
+stop, clears pending/filter state and enters a 250 ms retry backoff. The
+implementation does not read status report 0x44 through the secondary HID
+handle because that could consume reports intended for SDL's input reader.
 
-**PCM is opt-in and experimental.** It requires both **Steam Controller 2026**
-and the PCM Bridge switch, a recognized USB/Puck device and an open raw HIDAPI
-output handle. It is not enabled by the trackpad-haptics switch. The bridge
-uses the game's PadHaptics mix hook; it is not a validated DualSense-to-Valve
+**Known packet-clock limitation:** the SDL owner thread polls at 1 ms and
+sends at most one PCM packet per poll tick. With ideal 1 ms ticks, a 1.875 ms
+USB deadline is serviced at roughly 2 ms intervals (15 frames / 2 ms =
+7.5 kHz), and a 3.875 ms Puck deadline at roughly 4 ms intervals
+(31 frames / 4 ms = 7.75 kHz). Both are below the 8 kHz producer rate.
+Actual scheduling jitter can make the intervals longer. This is a source-level
+throughput risk, not a measured hardware result. The pending queue is capped
+at 320 output frames; when full, old frames are dropped. Packet construction
+fills missing frames with silence, so an underrun can also produce a silent
+segment. A high-resolution scheduler and queue/drop telemetry remain open work.
+
+**PCM is opt-in and experimental.** It requires **Steam Controller 2026**, the
+PCM Bridge switch, a recognized USB/Puck device and an open raw HIDAPI output
+handle. It is independent of trackpad and trigger haptics. The source is the
+game's PadHaptics software mix; it is not a validated DualSense-to-Valve
 hardware protocol conversion.
 
 ### Trigger write retry behavior
@@ -207,7 +276,7 @@ Trigger tones are finite and renewed by the SDL owner thread. A failed
 `0x83` write is retried on the next bounded renewal/update opportunity; it
 does not transfer handle ownership or block the GameInput callback.
 
-For a source-level analysis and proposed remediation plan for missing trigger effects and dull PCM output, see [Haptics issue diagnosis and remediation](haptics-diagnostics.md).
+For the implementation walkthrough, source-level code review and remaining risks, see [Haptics implementation and code review](haptics-diagnostics.md).
 
 ## Troubleshooting haptics
 
@@ -216,9 +285,11 @@ For a source-level analysis and proposed remediation plan for missing trigger ef
   reports an unavailable output handle or a failed write. A successful write
   does not prove a physical effect.
 - **No trigger haptics:** enable **Steam Controller 2026** and
-  **Steam Controller Trigger Haptics**, then restart. Trigger channels are
-  converted to finite tones on the corresponding grip actuator; this is not
-  adaptive-trigger resistance. Check the log for a raw HID output failure.
+  **Steam Controller Trigger Haptics**, then restart the process. The Steam
+  route needs the launch-time GameInput L2/R2 capability advertisement and an
+  open raw HID output handle. Native Pad Apply vibration also needs the
+  PlayStation trigger hook to be active; otherwise only scalar L2/R2 fallback
+  can drive Steam. Resistance/weapon programs are not emulated.
 - **PCM does not start:** enable **Steam Controller 2026** and the PCM Bridge
   switch; use USB/Puck; check that the raw HIDAPI output handle opened. PCM
   output failures are logged and cause the stream to stop and retry.

@@ -1,8 +1,8 @@
 # Controller haptics: shared routing and device-specific backends
 
 **Assessment date:** 2026-12-17  
-**Inspected branch:** \`feature/dualsense-steam-pcm-bridge\`  
-**Inspected source revision:** \`4b7331ac60ec6be64b0a53ab58a6c27171c8c8a8\`
+**Inspected branch:** `release-candidate/dualsense-steam-pcm-bridge`
+**Inspected source revision:** `b5234b1e8a2c92e8ba9251672960e74b6979e570`
 
 ## Executive assessment
 
@@ -38,70 +38,65 @@ mapped to a documented fallback.
 | Effect source | Current producer | Current delivery | Scope |
 |---|---|---|---|
 | GameInput low/high rumble | \`gameinput.rs::set_rumble\` | \`Feedback::motors\` → \`Hub::rumble\` → \`MotorTarget\` → host rumbler or PlayStation HID | Shared input; selected targets depend on DualSense mode |
-| GameInput L2/R2 trigger rumble | Same \`SetRumble\` callback | DualSense: \`playstation::set_levels\`; Steam: atomics in \`steam.rs\` → SDL thread → Triton tone report \`0x83\` | Same source values, two device-specific interpretations |
-| Explicit DualSense trigger programs | \`playstation::capture\` observes the title's Pad Apply effect list | DualSense trigger encoder and per-pad HID report writer | DualSense-only; resistance/trigger-position semantics |
+| GameInput L2/R2 trigger rumble | Same \`SetRumble\` callback | DualSense: \`playstation::set_levels\`; Steam: atomics in \`steam.rs\` → SDL thread → Triton tone report \`0x83\` | Shared source values, device-specific translation |
+| Explicit DualSense trigger programs | \`playstation::capture\` observes the title's Pad Apply effect list | DualSense: Sony trigger encoder; Steam: \`playstation::triggers()\` → \`steam_trigger_level\` → Triton \`0x83\` for vibration mode \`0x26\` | Native vibration is bridged; resistance/weapon modes remain unsupported on Steam |
 | Game \`PadHaptics\` stereo submix | \`haptics.rs::output_step\` copies the mixer's 48 kHz stereo frames | DualSense ring → WASAPI 4-channel USB audio endpoint; optional Steam queue → SDL thread → HID PCM \`0x86\`/\`0x88\` | One source already fans out to both backends |
 | Steam touchpad click/tick | \`steam.rs::Processor\` emits semantic left/right events | SDL owner thread → report \`0x82\` (or optional SDL short-effect path) | Steam-specific input semantics and actuator selection |
 | Steam ordinary low/high rumble | Shared low/high request reaches the SDL source's rumble callback | SDL owner thread → \`SDL_RumbleGamepad\` | Host/SDL path, separate from Steam raw-HID effects |
 
-### Current trigger-rumble contract (GameInput L2/R2)
+### Current trigger-rumble and native-program contract
 
-The trigger-rumble path is shared at the producer boundary, but the output
-translation is deliberately device-specific:
+The trigger source is shared, but the outputs retain different semantics and
+encoders:
 
-1. The game's `GameInput::SetRumble` supplies four scalar values in one call:
-   low-frequency motor, high-frequency motor, left trigger and right trigger.
-   The two trigger values are captured independently by
-   `steam::set_trigger_rumble_levels`; this capture does not depend on a
-   DualSense being connected.
-2. When the PlayStation route is enabled,
-   `playstation::set_levels` consumes the same left/right levels and converts
-   them to Sony trigger-rumble effects for the DualSense HID report path.
-   Explicit DualSense adaptive-trigger programs observed through Pad Apply
-   remain a separate effect type and code path.
-3. When Steam Controller support and the **Steam Controller Trigger Haptics**
-   option are enabled, the SDL polling thread consumes the stored levels and
-   emits independent Triton tone reports (`0x83`) to the corresponding grip
-   actuators: side `3` for left and side `4` for right. The current mapping
-   uses a 185 Hz carrier, gain mapped from the scalar level to -23..0 dB, and
-   a finite 250 ms tone. Active channels are renewed every 150 ms; a changed
-   level can be sent after a 30 ms minimum gap. A zero value stops renewal and
-   the finite tone expires naturally (up to 250 ms release tail).
-4. The GameInput device advertises the independent trigger channels when the
-   PlayStation hooks or the opt-in Steam trigger route can consume them. Steam
-   trigger haptics default to off; this is not enabled merely by activating
-   the mapper, trackpad haptics or PCM bridge.
+1. The game's GameInput::SetRumble supplies low/high general rumble plus
+   independent left/right trigger channels. gameinput.rs::set_rumble stores
+   the two trigger values in Steam atomics regardless of PlayStation device
+   presence. If the PlayStation route is active, it also updates
+   playstation::set_levels.
+2. The PlayStation hook captures native per-trigger programs from the title's
+   Pad Apply effect list. playstation::triggers() resolves each side
+   independently: a captured native program takes precedence on that side;
+   otherwise the GameInput scalar trigger level is used. Its output is gated
+   by the PlayStation trigger configuration, runtime connected state in Auto,
+   the global feedback gate and release state.
+3. The Steam SDL thread reads both the resolved PlayStation trigger state and
+   the raw scalar Steam fallback. The adapter maps native vibration mode
+   0x26 to a grip tone using the strongest active zone amplitude. Release
+   0x05 stops renewal. Resistance/feedback 0x21 and weapon 0x25 are
+   deliberately not translated into vibration and produce a warning.
+4. The Triton 0x83 report still uses the fixed 185 Hz carrier, finite 250 ms
+   duration, gain -23..0 dB, side 3 left and side 4 right, with 150 ms renewal
+   and a 30 ms minimum gain-update gap. The source vibration frequency is not
+   preserved yet.
+5. The GameInput device advertises L2/R2 channels (rumble_motors = 0xF)
+   when PlayStation hooks or the opt-in Steam trigger route are configured;
+   otherwise it advertises only low/high (0x3). This capability is created
+   with the GameInput DeviceInfo and does not change dynamically after Hub
+   creation. Steam trigger haptics still default to off.
 
-This is **trigger-rumble emulation**, not adaptive-trigger resistance. On
-Steam Controller the two trigger values are represented by tones on the
-matching left/right grip-side actuators; there is no dedicated motor inside
-the triggers and no change to trigger travel or resistance. The Triton
-`0x83` report shape and side values are based on community reverse
-engineering, not an official Valve application specification.
-
-The two outputs are requested from the same game-provided values, but they
-are not necessarily active simultaneously: each backend still requires its
-own device, route and settings. A successful HID write is not evidence that
-the expected physical actuator responded. USB and Puck hardware validation
-remains outstanding; see
-[haptics validation checklist](haptics.md)
-for the current validation checklist and evidence boundary.
+This is a narrow bridge from a shared PlayStation trigger-state accessor to
+the Triton grip-tone backend, not a general-purpose semantic event bus. It
+does not make Steam adaptive trigger resistance: the controller has no
+supported equivalent in this path. The current trigger source is global rather
+than associated with a specific Steam pad, so multiple eligible Steam pads
+receive the same left/right levels.
 
 The shared GameInput entry points and routing are in
-[\`gameinput.rs\`](../../crates/larp-hle/src/modules/gameinput.rs). The global mute
+[gameinput.rs](../../crates/larp-hle/src/modules/gameinput.rs). The global mute
 and generation token are in
-[\`feedback.rs\`](../../crates/larp-hle/src/modules/gameinput/feedback.rs).
+[feedback.rs](../../crates/larp-hle/src/modules/gameinput/feedback.rs).
 
 DualSense capture, trigger state and HID output are in
-[\`playstation.rs\`](../../crates/larp-hle/src/modules/gameinput/playstation.rs)
-and [\`ps5_trigger.rs\`](../../crates/larp-hle/src/modules/gameinput/ps5_trigger.rs).
+[playstation.rs](../../crates/larp-hle/src/modules/gameinput/playstation.rs)
+and [ps5_trigger.rs](../../crates/larp-hle/src/modules/gameinput/ps5_trigger.rs).
 The DualSense PadHaptics hook and WASAPI player are in
-[\`haptics.rs\`](../../crates/larp-hle/src/modules/gameinput/haptics.rs).
+[haptics.rs](../../crates/larp-hle/src/modules/gameinput/haptics.rs).
 
 Steam semantic events, trigger levels and its PCM producer queue are in
-[\`steam.rs\`](../../crates/larp-hle/src/modules/gameinput/steam.rs). SDL device
+[steam.rs](../../crates/larp-hle/src/modules/gameinput/steam.rs). SDL device
 ownership, report encoders, per-pad state, rumble, trigger tone and PCM output
-are in [\`sdl.rs\`](../../crates/larp-hle/src/modules/gameinput/sdl.rs).
+are in [sdl.rs](../../crates/larp-hle/src/modules/gameinput/sdl.rs).
 
 ### Existing shared behaviour
 
@@ -110,7 +105,10 @@ are in [\`sdl.rs\`](../../crates/larp-hle/src/modules/gameinput/sdl.rs).
 - \`MotorTarget\` and \`motor_updates\` already model target changes and send a
   zero request to a departed target before starting a replacement.
 - \`SetRumble\` stores left/right trigger levels even when a PlayStation pad is not
-  present, so the Steam backend can consume the same game-provided values.
+  present, so the Steam backend can consume the scalar fallback.
+- When the PlayStation trigger accessor is active, Steam also consumes its
+  resolved native program state; only native vibration mode \`0x26\` is mapped.
+  Resistance/weapon programs remain Sony-specific.
 - The PadHaptics mixer hook captures the source once and calls both the DualSense
   ring path and the optional Steam PCM producer. The Steam consumer is activated
   only while a matching pad/output handle is available.
@@ -252,6 +250,8 @@ Implement adapters for host rumble, Sony HID rumble and Triton SDL/HID rumble.
 Move \`MotorTarget\` dispatch through the router while preserving
 \`motor_updates\` behaviour. Route \`TriggerRumble\` as a typed event to the
 DualSense trigger-rumble encoder and the opt-in Triton grip-tone encoder.
+The RC also bridges the resolved native PlayStation vibration program to
+Triton \`0x83\`; preserve the explicit unsupported result for resistance modes.
 Retain per-backend intensity and capability rules.
 
 This is the most direct shared contract because the game already sends both
@@ -309,7 +309,9 @@ Before any runtime refactor is merged, cover at least:
 
 ## Final recommendation
 
-**Proceed with a shared router, not a shared driver.** The current code has enough
+**Proceed with a shared router, not a shared driver.** The RC now shares more
+trigger semantics across the two devices, but this remains a narrow state
+adapter rather than a complete router. The current code has enough
 common semantics to justify a router, and the existing rumble dispatcher and
 PadHaptics fan-out provide safe migration points. Keep all transport, encoders,
 device-specific effect translation and worker ownership separate. This yields
