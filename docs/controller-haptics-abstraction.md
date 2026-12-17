@@ -44,6 +44,49 @@ mapped to a documented fallback.
 | Steam touchpad click/tick | \`steam.rs::Processor\` emits semantic left/right events | SDL owner thread → report \`0x82\` (or optional SDL short-effect path) | Steam-specific input semantics and actuator selection |
 | Steam ordinary low/high rumble | Shared low/high request reaches the SDL source's rumble callback | SDL owner thread → \`SDL_RumbleGamepad\` | Host/SDL path, separate from Steam raw-HID effects |
 
+### Current trigger-rumble contract (GameInput L2/R2)
+
+The trigger-rumble path is shared at the producer boundary, but the output
+translation is deliberately device-specific:
+
+1. The game's `GameInput::SetRumble` supplies four scalar values in one call:
+   low-frequency motor, high-frequency motor, left trigger and right trigger.
+   The two trigger values are captured independently by
+   `steam::set_trigger_rumble_levels`; this capture does not depend on a
+   DualSense being connected.
+2. When the PlayStation route is enabled,
+   `playstation::set_levels` consumes the same left/right levels and converts
+   them to Sony trigger-rumble effects for the DualSense HID report path.
+   Explicit DualSense adaptive-trigger programs observed through Pad Apply
+   remain a separate effect type and code path.
+3. When Steam Controller support and the **Steam Controller Trigger Haptics**
+   option are enabled, the SDL polling thread consumes the stored levels and
+   emits independent Triton tone reports (`0x83`) to the corresponding grip
+   actuators: side `3` for left and side `4` for right. The current mapping
+   uses a 185 Hz carrier, gain mapped from the scalar level to -23..0 dB, and
+   a finite 250 ms tone. Active channels are renewed every 150 ms; a changed
+   level can be sent after a 30 ms minimum gap. A zero value stops renewal and
+   the finite tone expires naturally (up to 250 ms release tail).
+4. The GameInput device advertises the independent trigger channels when the
+   PlayStation hooks or the opt-in Steam trigger route can consume them. Steam
+   trigger haptics default to off; this is not enabled merely by activating
+   the mapper, trackpad haptics or PCM bridge.
+
+This is **trigger-rumble emulation**, not adaptive-trigger resistance. On
+Steam Controller the two trigger values are represented by tones on the
+matching left/right grip-side actuators; there is no dedicated motor inside
+the triggers and no change to trigger travel or resistance. The Triton
+`0x83` report shape and side values are based on community reverse
+engineering, not an official Valve application specification.
+
+The two outputs are requested from the same game-provided values, but they
+are not necessarily active simultaneously: each backend still requires its
+own device, route and settings. A successful HID write is not evidence that
+the expected physical actuator responded. USB and Puck hardware validation
+remains outstanding; see
+[`steam-controller-haptics-roadmap.md`](steam-controller-haptics-roadmap.md)
+for the current validation checklist and evidence boundary.
+
 The shared GameInput entry points and routing are in
 [\`gameinput.rs\`](../crates/larp-hle/src/modules/gameinput.rs). The global mute
 and generation token are in
