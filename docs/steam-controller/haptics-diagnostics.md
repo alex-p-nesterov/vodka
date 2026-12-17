@@ -1,8 +1,8 @@
 # Steam Controller haptics: implementation changes and code review
 
 **Status snapshot:** 2026-12-17  
-**Branch:** release-candidate/dualsense-steam-pcm-bridge  
-**Code revision reviewed:** b5234b1e8a2c92e8ba9251672960e74b6979e570  
+**Branch:** release-candidate/dualsense-trigger-only  
+**Base code revision:** b5234b1e8a2c92e8ba9251672960e74b6979e570  
 **Scope:** implementation walkthrough, source-level analysis and remaining risks.
 No physical-device acceptance result is claimed.
 
@@ -16,9 +16,9 @@ unsupported, and what still needs tests or hardware measurements.
 |---|---|---|
 | Trigger source | Steam consumes GameInput L2/R2 and the active PlayStation trigger state | Source frequency is not preserved; resistance/weapon modes are not emulated |
 | Trigger output | Per-side 0x83 grip tones with finite duration and renewal | The 185 Hz carrier and side mapping remain hardware-unverified; diagnostics are limited |
-| PCM gain | Steam-only LARP_STEAM_PCM_GAIN_DB, default +6 dB | Default is not hardware-calibrated; no per-transport profile |
-| PCM DSP | Persistent 48-tap FIR before 6:1 decimation, then soft-knee limiting | Frequency response is not measured; this is not actuator EQ |
-| PCM delivery | USB S16 and Puck/Nereid μ-law packet formats with arm/disarm lifecycle | 1 ms polling quantizes packet cadence below the nominal 8 kHz source rate; loss/underrun counters are absent |
+| PCM output | Deliberately disabled: SteamPad.pcm is always None; no Triton PCM sink is created | PCM tests remain in source but this branch does not exercise or send PCM |
+| PCM DSP | Not active in this branch | DSP implementation remains on the PCM-enabled RC |
+| PCM delivery | No `0x86`/`0x88` reports are produced by this branch | Use the PCM-enabled RC for PCM validation |
 
 ## 1. Trigger haptics: source and translation
 
@@ -122,7 +122,15 @@ The 0x83 report layout and side table are based on community reverse
 engineering, not an official Valve application specification. A successful
 write confirms only host-side acceptance, not physical actuator response.
 
-## 2. PCM bridge: signal path and DSP
+## 2. PCM bridge: retained source reference, disabled in this branch
+
+The trigger-only RC intentionally sets each SteamPad PCM state to `None` and
+removes PCM as a reason to open the raw HIDAPI output handle. The SDL polling
+method therefore finds no PCM sink, keeps the Steam PCM consumer inactive and
+never arms or sends `0x86`/`0x88` reports. The shared DualSense PadHaptics
+producer and DualSense output path are not modified. The technical notes below
+are retained as reference for the separate PCM-enabled RC, not as active
+behavior or acceptance evidence for this branch.
 
 ### 2.1 Capture and producer queue
 

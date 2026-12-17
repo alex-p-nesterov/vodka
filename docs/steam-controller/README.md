@@ -2,7 +2,7 @@
 
 **Canonical documentation set**  
 **Status snapshot:** 2026-12-17  
-**Release candidate:** `release-candidate/dualsense-steam-pcm-bridge`
+**Release candidate:** `release-candidate/dualsense-trigger-only`
 
 This folder is the single documentation home for VODKA's experimental
 Windows-first mapper for Valve's 2026 Steam Controller (Triton). Use this
@@ -16,7 +16,7 @@ on physical hardware.
    launcher settings, SDL input architecture, touchpads, gyro, paddles and
    mapper troubleshooting.
 2. [Haptics and output transport](haptics.md) — current feature matrix,
-   general rumble, trackpad effects, trigger-to-grip emulation, PadHaptics PCM,
+   general rumble, trackpad effects, trigger-to-grip emulation,
    software evidence and physical validation checklist.
 3. [Haptics implementation and code review](haptics-diagnostics.md) — trigger-source routing, Steam PCM DSP, code-level limitations and remaining validation work.
 4. [SDL runtime compatibility](runtime.md) — SDL 3.4.20 baseline, optional
@@ -58,7 +58,7 @@ See [runtime compatibility](runtime.md) before testing a custom SDL DLL.
 | General rumble `0x80` | Existing SDL low/high rumble path | Exact physical actuator mapping unverified |
 | Trackpad effects `0x82` | Semantic click/tick events and typed report path | Not validated on USB/Puck |
 | Trigger haptics `0x83` | GameInput L2/R2 plus native DualSense vibration programs (`0x26`) mapped to finite grip-side tones; resistance modes are not emulated | Translation and report tests added; not validated on USB/Puck |
-| PadHaptics PCM `0x86`/`0x88` | Opt-in stereo capture, Steam-only gain/soft limiter, persistent 48-tap FIR before 6:1 decimation, USB s16/Puck μ-law packetization | DSP and packet tests added; throughput and physical response not validated |
+| PadHaptics PCM `0x86`/`0x88` | Disabled in this trigger-only RC; no PCM state or Steam PCM sink is created | Not applicable in this branch |
 | SDL 3.6.0+ compatibility | Optional Capsense and short-effect bindings | No managed/bundled 3.6.0 runtime |
 
 Do not treat a successful SDL/HID write, encoder test or CI unit test as proof
@@ -77,8 +77,6 @@ the corresponding USB and Puck tests are recorded separately.
   PCM streaming use separate output paths and feature switches. Steam trigger
   output can consume both scalar GameInput trigger rumble and native PlayStation
   vibration state; the translation remains backend-specific.
-- The PCM mixer callback uses a bounded non-blocking queue and never writes to
-  the device directly.
 
 ## Launcher settings
 
@@ -90,12 +88,10 @@ have independent switches; enabling one does not enable the others.
 | Steam Controller 2026 | Enables the Triton mapper | Off |
 | Steam Controller Trackpad Haptics | Discrete trackpad click/tick feedback | Off |
 | Steam Controller Trigger Haptics | Routes GameInput L2/R2 values and supported native PlayStation vibration effects to corresponding grip actuators | Off |
-| DualSense PadHaptics to Steam Controller | Bridges the game's software stereo PadHaptics mix to Triton grip actuators | Off |
+| DualSense PadHaptics to Steam Controller | Disabled in this trigger-only RC; the launcher setting cannot create a Steam PCM output sink | Unavailable |
 
 Trackpad Haptic Intensity defaults to +10%; 0% applies no relative gain
-offset. The range is -10% to +100% in 10% steps. The Steam PCM sink also
-accepts `LARP_STEAM_PCM_GAIN_DB` (default +6 dB, clamped to -12..+18 dB);
-it is read when the Triton PCM state is created. Input mapping and settings
+offset. The range is -10% to +100% in 10% steps. Steam PCM gain is not used by this branch. Input mapping and settings
 that are not currently exposed in the launcher are documented in
 [mapper.md](mapper.md).
 

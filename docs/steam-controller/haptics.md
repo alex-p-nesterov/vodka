@@ -1,7 +1,7 @@
 # Steam Controller (2026): haptics and output transport
 
 **Status snapshot:** 2026-12-17  
-**Release candidate:** `release-candidate/dualsense-steam-pcm-bridge`
+**Release candidate:** `release-candidate/dualsense-trigger-only`
 
 This is the canonical reference for all Steam Controller output paths. It
 separates software implementation, protocol assumptions, automated tests and
@@ -22,21 +22,21 @@ See the [documentation home](README.md) for the feature overview, the
 | Trackpad effects (`0x82`) | Semantic click/tick generation, typed report encoding, optional output transport and intensity | Event and report tests | Not verified on USB/Puck |
 | Trigger rumble emulation (`0x83`) | GameInput L2/R2 plus native PlayStation vibration program (`0x26`) translated to grip tone; native resistance modes (`0x21`/`0x25`) are explicitly not emulated | Channel sanitization, effect-to-amplitude mapping, encoder and renewal tests | Experimental; not verified on USB/Puck |
 | Alternate trackpad reports (`0x81`, `0x84`, `0x85`) | Typed diagnostic encoders; `0x82` remains normal default; `0x83` is used by the separate grip-tone route | Encoder tests | No physical confirmation |
-| PCM bridge (`0x86`/`0x88`) | Opt-in PadHaptics capture, Steam-only gain/soft-knee limiter, persistent 48-tap FIR before 6:1 decimation, USB s16/Puck μ-law packetization | FIR, limiter, downsampling, configuration, packet and μ-law tests | Experimental; not verified on USB/Puck; packet-rate risk remains |
+| PCM bridge (`0x86`/`0x88`) | Disabled in this trigger-only RC; no per-device PCM state or PCM sink is created | Not applicable in this branch |
 | SDL 3.6.0+ compatibility | Optional short-effect and Capsense API bindings | Unit/compile coverage | No managed or bundled 3.6.0 runtime is selected by this branch |
 
 ## Shared rules and output ownership
 
-The regular SDL rumble path, trackpad reports, trigger tones and PCM stream
-are independent output paths with separate enable switches/capabilities.
+The regular SDL rumble path, trackpad reports and trigger tones are independent
+output paths. This trigger-only RC does not create or arm a Steam PCM stream.
 Steam Controller output calls and raw HIDAPI writes remain on the SDL polling
 thread that owns the device handles. The game's mixer callback only submits
 samples to a bounded, non-blocking queue; it never performs HID I/O.
 
-The global feedback gate can clear pending trigger levels and audio state.
-Disconnect, stop and teardown must not leave a stream armed or replay stale
-samples after reconnect. The exact physical actuator corresponding to a
-software output lane must be established on hardware before claiming support.
+The global feedback gate can clear pending trigger levels.
+Disconnect, stop and teardown must not leave trigger tones active. The exact
+physical actuator corresponding to a software output lane must be established
+on hardware before claiming support.
 
 ## Trackpad haptics
 
@@ -71,8 +71,7 @@ dB offset; it is separate from SDL grip rumble and PCM sample amplitude.
 For a runtime at SDL 3.6.0 or newer, when `SDL_SendGamepadEffect` is present,
 the code sends short Triton reports through SDL's opened gamepad handle.
 Otherwise, the SDL 3.4.x fallback opens a separate HIDAPI output handle for
-the joystick path and writes the typed report. PCM always uses the raw HIDAPI
-output handle because SDL's short-effect support does not include PCM reports.
+the joystick path and writes the typed report.
 
 The default command report is `0x82`:
 
@@ -103,8 +102,7 @@ The game's normal low/high rumble request still goes through
 `0x80` rumble report lanes. VODKA applies Steam-specific rumble scaling before
 calling SDL.
 
-This is a distinct path from the explicit `0x82` trackpad effects and from
-the PCM bridge. The exact physical actuator routing of the `0x80` low/high
+This is a distinct path from the explicit `0x82` trackpad effects. The exact physical actuator routing of the `0x80` low/high
 channels has not been confirmed on USB/Puck hardware. Treat them as the
 general rumble/grip candidate path, not as verified independent left/right
 grip control.
@@ -187,19 +185,18 @@ engineering, not an official Valve application specification.
 
 A successful HID write only confirms that the host accepted the report; the
 physical effect still requires USB/Puck hardware validation. This switch is
-separate from trackpad haptics, general low/high rumble and the PadHaptics PCM
-bridge.
+separate from trackpad haptics and general low/high rumble.
 
-## DualSense PadHaptics PCM bridge
+## DualSense PadHaptics PCM bridge (disabled in this RC)
 
-The **DualSense PadHaptics to Steam Controller** launcher switch enables an
-experimental path from the game's software PadHaptics stereo submix to
-Triton's two internal grip actuators. It copies source mix buffers; it does
+This branch intentionally does not create a Steam PCM sink. The
+**DualSense PadHaptics to Steam Controller** setting cannot enable PCM output
+in this RC. The game's existing DualSense PadHaptics output path is unchanged. It copies source mix buffers; it does
 not read samples back from a physical DualSense. The capture hook fans the
 same source frames to the existing DualSense ring/WASAPI player and, when a
 Steam PCM sink is active, to a separate Steam queue.
 
-The current Steam DSP and output path is:
+There is no Steam DSP or Triton `0x86`/`0x88` output path in this branch.
 
 PadHaptics stereo float (48 kHz)
 → bounded source queue
@@ -290,9 +287,7 @@ For the implementation walkthrough, source-level code review and remaining risks
   open raw HID output handle. Native Pad Apply vibration also needs the
   PlayStation trigger hook to be active; otherwise only scalar L2/R2 fallback
   can drive Steam. Resistance/weapon programs are not emulated.
-- **PCM does not start:** enable **Steam Controller 2026** and the PCM Bridge
-  switch; use USB/Puck; check that the raw HIDAPI output handle opened. PCM
-  output failures are logged and cause the stream to stop and retry.
+- **PCM output:** intentionally unavailable in `release-candidate/dualsense-trigger-only`. Use the separate PCM-enabled RC if that output path is required.
 
 
 ## CI and verification evidence

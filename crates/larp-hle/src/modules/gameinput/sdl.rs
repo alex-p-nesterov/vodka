@@ -1405,7 +1405,6 @@ impl Thread<'_> {
             let state = raw.state();
             let haptics = if is_steam
                 && ((self.steam_settings.haptics_enabled() && !self.api.short_haptic_reports)
-                    || self.steam_settings.pcm_bridge_enabled()
                     || self.steam_settings.trigger_haptics_enabled())
             {
                 let handle = self.api.open_haptics(id);
@@ -1416,9 +1415,6 @@ impl Thread<'_> {
             } else {
                 None
             };
-            if is_steam && self.steam_settings.pcm_bridge_enabled() && haptics.is_none() {
-                tracing::warn!(slot, "Steam Controller PCM bridge unavailable: raw HIDAPI output handle could not be opened");
-            }
             if is_steam && self.steam_settings.trigger_haptics_enabled() && haptics.is_none() {
                 tracing::warn!(slot, "Steam Controller trigger haptics unavailable: raw HIDAPI output handle could not be opened");
             }
@@ -1446,9 +1442,9 @@ impl Thread<'_> {
                     settings: self.steam_settings,
                     gyro_enabled,
                     accelerometer_enabled,
-                    pcm: self.steam_settings.pcm_bridge_enabled().then(|| {
-                        TritonPcmState::new(matches!(product, 0x1304 | 0x1305))
-                    }),
+                    // This trigger-only RC deliberately has no Steam PCM sink.
+                    // Keep the shared DualSense PadHaptics path untouched.
+                    pcm: None,
                 })
             } else {
                 None
