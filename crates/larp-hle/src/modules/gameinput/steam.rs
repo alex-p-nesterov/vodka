@@ -26,8 +26,8 @@ const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
 const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
-/// Enabled by default; the launcher exposes a switch to disable trackpad feedback.
-const HAPTICS_ENABLED_BY_DEFAULT: bool = true;
+/// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
+const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
 /// 100 ms at the 48 kHz mixer rate; keep source-side latency bounded.
 const PCM_INPUT_CAPACITY: usize = 4_800;
 static PCM_BRIDGE_REQUESTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
@@ -812,8 +812,8 @@ mod tests {
     }
 
     #[test]
-    fn haptics_are_enabled_by_default_and_can_be_disabled() {
-        assert!(parse_bool(None, HAPTICS_ENABLED_BY_DEFAULT));
+    fn haptics_are_disabled_by_default_and_can_be_enabled_explicitly() {
+        assert!(!parse_bool(None, HAPTICS_ENABLED_BY_DEFAULT));
         assert!(!parse_bool(Some("0"), HAPTICS_ENABLED_BY_DEFAULT));
         assert!(!parse_bool(Some("false"), HAPTICS_ENABLED_BY_DEFAULT));
         assert!(parse_bool(Some("1"), HAPTICS_ENABLED_BY_DEFAULT));
