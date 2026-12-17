@@ -1,7 +1,7 @@
 # Controller haptics: shared routing and device-specific backends
 
 **Assessment date:** 2026-12-17  
-**Inspected branch:** `release-candidate/dualsense-trigger-only`
+**Inspected branch:** `release-candidate/steamcontroller-2`
 
 ## Executive assessment
 
@@ -28,7 +28,7 @@ able to decline an unsupported effect or use a clearly documented fallback.
 | GameInput low/high rumble | `gameinput.rs::set_rumble` | `Feedback::motors` → `Hub::rumble` → `MotorTarget` → host rumbler or PlayStation HID | Shared input; selected targets depend on DualSense mode |
 | GameInput L2/R2 trigger rumble | Same `SetRumble` callback | DualSense: `playstation::set_levels`; Steam: atomics in `steam.rs` → SDL thread → Triton tone report `0x83` | Shared source values, device-specific translation |
 | Explicit DualSense trigger programs | `playstation::capture` observes the title's Pad Apply effect list | DualSense: Sony trigger encoder; Steam: `playstation::triggers()` → `steam_trigger_level` → Triton `0x83` for vibration mode `0x26` | Native vibration is bridged; resistance/weapon modes remain unsupported on Steam |
-| Steam touchpad click/tick | `steam.rs::Processor` emits semantic left/right events | SDL owner thread → report `0x82` (or optional SDL short-effect path) | Steam-specific input semantics and actuator selection |
+| Steam touchpad click/tick | `steam.rs::Processor` emits semantic left/right events | SDL owner thread → report `0x82` via raw HIDAPI | Steam-specific input semantics and actuator selection |
 | Steam ordinary low/high rumble | Shared low/high request reaches the SDL source's rumble callback | SDL owner thread → `SDL_RumbleGamepad` | Host/SDL path, separate from Steam raw-HID effects |
 
 ### Current trigger-rumble and native-program contract
