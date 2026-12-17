@@ -148,8 +148,10 @@ vector. The left-pad mapper can be disabled independently.
 
 The right pad generates relative camera input. The first contact establishes
 a baseline; it does not create a jump. Lifting the finger clears the baseline.
-The right pad does not move the Windows desktop cursor. While the right pad is
-touched for camera control, haptics from both touchpads are suppressed.
+The right pad does not move the Windows desktop cursor. During camera movement,
+the right pad emits sparse haptic ticks. The left pad remains independent:
+physical click/release feedback works, while left-pad movement and D-pad sector
+changes do not emit haptics.
 
 The gyro integrates timestamped angular-velocity samples. The first sample
 establishes a baseline; repeated/older timestamps are ignored; very short
