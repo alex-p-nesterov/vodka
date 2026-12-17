@@ -1,7 +1,7 @@
 # Steam Controller haptics: implementation changes and code review
 
 **Status snapshot:** 2026-12-17  
-**Branch:** `release-candidate/dualsense-trigger-only`  
+**Branch:** `release-candidate/steamcontroller-2`  
 **Scope:** trigger-source walkthrough, source-level analysis and remaining risks.  
 No physical-device acceptance result is claimed.
 
