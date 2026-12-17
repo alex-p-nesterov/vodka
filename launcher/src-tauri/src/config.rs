@@ -934,7 +934,7 @@ mod tests {
         assert!(!config.launch.steam_controller);
         assert!(!config.launch.steam_haptics);
         assert!(!config.launch.steam_trigger_haptics);
-        assert_eq!(config.launch.steam_haptic_intensity, 10);
+        assert_eq!(config.launch.steam_haptic_intensity, 50);
         assert!(config.launch.steam_left_enabled);
         assert_eq!(config.launch.steam_left_mode, "dpad");
         assert_eq!(config.launch.steam_left_algorithm, "hybrid");
