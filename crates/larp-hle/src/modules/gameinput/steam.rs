@@ -26,6 +26,33 @@ const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 16;
 /// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
 const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
+/// Latest GameInput SetRumble L2/R2 levels. They are independent of whether a
+/// PlayStation controller is currently connected; Triton can consume them too.
+static TRIGGER_RUMBLE_LEVELS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+fn normalized_trigger_level(level: f32) -> f32 {
+    if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+pub(super) fn set_trigger_rumble_levels(left: f32, right: f32) {
+    TRIGGER_RUMBLE_LEVELS[0].store(normalized_trigger_level(left).to_bits(), Ordering::Release);
+    TRIGGER_RUMBLE_LEVELS[1].store(normalized_trigger_level(right).to_bits(), Ordering::Release);
+}
+
+pub(super) fn clear_trigger_rumble_levels() {
+    set_trigger_rumble_levels(0.0, 0.0);
+}
+
+pub(super) fn trigger_rumble_levels() -> [f32; 2] {
+    if !super::Feedback::current().enabled() {
+        return [0.0; 2];
+    }
+    [
+        f32::from_bits(TRIGGER_RUMBLE_LEVELS[0].load(Ordering::Acquire)),
+        f32::from_bits(TRIGGER_RUMBLE_LEVELS[1].load(Ordering::Acquire)),
+    ]
+}
+
 pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
 }
