@@ -154,6 +154,10 @@ Use the top row of number keys. Release the number to keep that pressure, then r
 
 Use the game's capture action in photo mode to save a full-size SDR PNG. The file is in the `screenshots` folder under Vodka's active data directory. Run `vodka.exe config` to see the directory, or set `LARP_DATA_DIR` to choose it. HDR10 captures are converted to SDR for the PNG.
 
+### Steam Controller (2026) — experimental
+
+VODKA has an opt-in SDL3 input mapper for Valve's 2026 Steam Controller: left touchpad D-pad/analog, right touchpad camera input, gyro gating and four configurable rear paddles. The verified Steam Controller connection is Windows x64 over USB/Puck and works with Steam Client closed; native Bluetooth mode and Linux support are not claimed. The existing XInput path has also been tested with a Bluetooth Flydigi Direwolf 2, with live switching between controllers and no game restart. Trackpad haptics are experimental, can be enabled in the Steam Controller settings, and have not been physically validated. See the [Steam Controller 2026 guide](docs/steam-controller-2026.md) for requirements and current limitations.
+
 ### Post-Processing & Screen Effects
 
 In **Settings → Graphics → Post-Processing & Screen Effects** (also in `settings.ini` and the in-game `F10` menu), you can toggle:

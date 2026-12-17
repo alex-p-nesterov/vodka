@@ -51,6 +51,7 @@ pub(crate) fn f10_open() -> bool {
 mod script;
 mod sdl;
 mod stats;
+mod steam;
 
 /// The documented errors.
 pub const DEVICE_DISCONNECTED: HRESULT = 0x838A_0001_u32 as i32;

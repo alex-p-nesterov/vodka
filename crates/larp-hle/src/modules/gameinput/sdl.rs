@@ -22,6 +22,7 @@
 //! its joystick code makes message-only windows, which no enumeration of
 //! windows lists.
 
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -56,11 +57,59 @@ const RUMBLE_RESEND: Duration = Duration::from_secs(1);
 const TRIGGER_DOWN: i16 = 16384;
 
 const SDL_INIT_GAMEPAD: u32 = 0x2000;
+const SDL_SENSOR_ACCEL: c_int = 1;
+const SDL_SENSOR_GYRO: c_int = 2;
+const SDL_EVENT_GAMEPAD_SENSOR_UPDATE: u32 = 0x659;
+const SDL_GETEVENT: c_int = 2;
+const SDL_EVENT_SIZE: usize = 128;
+const SENSOR_EVENT_BATCH_SIZE: usize = 64;
+const SENSOR_EVENT_MAX_BATCHES: usize = 4;
+#[derive(Clone, Copy, Default)]
+struct SensorSample {
+    which: u32,
+    gyro: Option<([f32; 3], u64)>,
+    accelerometer: Option<([f32; 3], u64)>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GamepadSensorEvent {
+    _type: u32,
+    _reserved: u32,
+    _timestamp: u64,
+    which: u32,
+    sensor: i32,
+    data: [f32; 3],
+    sensor_timestamp: u64,
+}
+
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+union SdlEvent {
+    sensor: GamepadSensorEvent,
+    padding: [u8; SDL_EVENT_SIZE],
+}
+
+// Keep this FFI layout pinned to SDL3's public SDL_GamepadSensorEvent and
+// SDL_Event ABI. A header/layout change must fail at compile time, not corrupt
+// the polling thread's stack when SDL_PeepEvents writes its event array.
+const _: [(); 48] = [(); std::mem::size_of::<GamepadSensorEvent>()];
+const _: [(); SDL_EVENT_SIZE] = [(); std::mem::size_of::<SdlEvent>()];
+const _: [(); 8] = [(); std::mem::align_of::<SdlEvent>()];
+const SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: c_int = 16;
+const SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: c_int = 17;
+const SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: c_int = 18;
+const SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: c_int = 19;
+const SDL_GAMEPAD_BUTTON_TOUCHPAD: c_int = 20;
+const SDL_GAMEPAD_BUTTON_MISC3: c_int = 22;
+const SDL_GAMEPAD_BUTTON_MISC5: c_int = 24;
+const SDL_GAMEPAD_BUTTON_MISC6: c_int = 25;
+const SDL_GAMEPAD_BUTTON_MISC4: c_int = 23;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
-/// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4),
-/// matching native PlayStation HID (`super::playstation`). Not given to the
-/// title: guide, paddles, misc.
+/// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4) for
+/// ordinary SDL input. The opt-in Steam mapper consumes it as left-pad click.
+/// Guide, paddles and other misc buttons are not given to the title.
 const BUTTONS: [(c_int, u32); 15] = [
     (0, A), // south
     (1, B), // east
@@ -128,23 +177,177 @@ fn ps_pads_to_hid() -> bool {
 }
 
 type Gamepad = *mut c_void;
+type HidDevice = *mut c_void;
 type Export = unsafe extern "system" fn() -> isize;
+
+const TRITON_HAPTIC_COMMAND_REPORT_ID: u8 = 0x82;
+const TRITON_HAPTIC_COMMAND_REPORT_LEN: usize = 4;
+
+const SDL_VERSION_3_6_0: c_int = 3_006_000;
+
+fn supports_short_triton_haptics(version: c_int, has_send_gamepad_effect: bool) -> bool {
+    version >= SDL_VERSION_3_6_0 && has_send_gamepad_effect
+}
+
+/// The 0x82 command report uses zero-based trackpad indexes, not the 1/2
+/// side mask used by other Triton messages (for example the feature report).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TritonTrackpadSide {
+    Left,
+    Right,
+}
+
+impl TritonTrackpadSide {
+    const fn report_value(self) -> u8 {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+        }
+    }
+}
+
+fn encode_trackpad_haptic(
+    side: TritonTrackpadSide,
+    effect: super::steam::HapticEffect,
+) -> [u8; TRITON_HAPTIC_COMMAND_REPORT_LEN] {
+    [TRITON_HAPTIC_COMMAND_REPORT_ID, side.report_value(), effect.command, effect.gain_db as u8]
+}
+
+fn encode_trackpad_effect_report(
+    side: TritonTrackpadSide,
+    effect: super::steam::HapticEffect,
+    kind: super::steam::HapticReportKind,
+    script_id: u8,
+) -> Vec<u8> {
+    let side_value = side.report_value();
+    match kind {
+        super::steam::HapticReportKind::Command => encode_trackpad_haptic(side, effect).to_vec(),
+        super::steam::HapticReportKind::Pulse => {
+            // 0x81 has its own side table: right=0, left=1.
+            let pulse_side = match side { TritonTrackpadSide::Left => 1, TritonTrackpadSide::Right => 0 };
+            let base_on_us: f32 = if effect.command == 0x02 { 1_800.0 } else { 650.0 };
+            let gain_scale = 10.0_f32.powf(f32::from(effect.gain_db) / 20.0).clamp(0.05, 1.0);
+            let on_us = (base_on_us * gain_scale).round() as u16;
+            let mut report = vec![0x81, pulse_side];
+            report.extend_from_slice(&on_us.to_le_bytes());
+            report.extend_from_slice(&0u16.to_le_bytes());
+            report.extend_from_slice(&1u16.to_le_bytes());
+            report
+        }
+        super::steam::HapticReportKind::LfoTone => {
+            let frequency: u16 = if effect.command == 0x02 { 135 } else { 190 };
+            let duration_ms: u16 = if effect.command == 0x02 { 90 } else { 45 };
+            let mut report = vec![0x83, side_value, effect.gain_db as u8];
+            report.extend_from_slice(&frequency.to_le_bytes());
+            report.extend_from_slice(&duration_ms.to_le_bytes());
+            report.extend_from_slice(&0u16.to_le_bytes());
+            report.push(0);
+            report
+        }
+        super::steam::HapticReportKind::LogSweep => {
+            let (start, end) = if effect.command == 0x02 { (110u16, 260u16) } else { (150u16, 320u16) };
+            let mut report = vec![0x84, side_value, effect.gain_db as u8];
+            report.extend_from_slice(&80u16.to_le_bytes());
+            report.extend_from_slice(&start.to_le_bytes());
+            report.extend_from_slice(&end.to_le_bytes());
+            report
+        }
+        super::steam::HapticReportKind::Script => vec![0x85, side_value, script_id.clamp(1, 16), effect.gain_db as u8],
+    }
+}
+
+/// Optional public SDL HIDAPI entry points used for a second, write-only-in-
+/// practice handle. The gamepad handle remains owned by SDL's input driver.
+#[derive(Clone, Copy)]
+struct HidApi {
+    get_joystick_path_for_id: unsafe extern "C" fn(u32) -> *const c_char,
+    open_path: unsafe extern "C" fn(*const c_char) -> HidDevice,
+    write: unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int,
+    read_timeout: Option<unsafe extern "C" fn(HidDevice, *mut u8, usize, c_int) -> c_int>,
+    close: unsafe extern "C" fn(HidDevice),
+}
 
 /// The SDL functions used, with their signatures from SDL 3.4's headers.
 macro_rules! api {
     ($($field:ident: $name:literal => $ty:ty,)*) => {
         struct Api {
             $($field: $ty,)*
+            hid: Option<HidApi>,
+            /// SDL 3.6.0+ routes short Triton haptic reports through its
+            /// already-open HIDAPI device. Older SDL builds use the raw fallback.
+            send_gamepad_effect: Option<unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>,
+            gamepad_has_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
+            get_gamepad_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
+            short_haptic_reports: bool,
+            trigger_click_buttons: bool,
         }
 
         impl Api {
             fn bind(find: impl Fn(&CStr) -> Result<Export, String>) -> Result<Api, String> {
+                // Trackpad haptics are optional: an older or reduced SDL build
+                // must not prevent ordinary gamepad input from starting.
+                let hid = (|| -> Option<HidApi> {
+                    Some(HidApi {
+                        get_joystick_path_for_id: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(u32) -> *const c_char>(
+                                find(c"SDL_GetJoystickPathForID").ok()?
+                            )
+                        },
+                        open_path: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(*const c_char) -> HidDevice>(
+                                find(c"SDL_hid_open_path").ok()?
+                            )
+                        },
+                        write: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int>(
+                                find(c"SDL_hid_write").ok()?
+                            )
+                        },
+                        read_timeout: find(c"SDL_hid_read_timeout").ok().map(|f| {
+                            // SAFETY: SDL_hid_read_timeout(HIDDevice *, unsigned char *, size_t, int).
+                            unsafe {
+                                std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice, *mut u8, usize, c_int) -> c_int>(f)
+                            }
+                        }),
+                        close: unsafe {
+                            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice)>(
+                                find(c"SDL_hid_close").ok()?
+                            )
+                        },
+                    })
+                })();
+                let send_gamepad_effect = find(c"SDL_SendGamepadEffect").ok().map(|f| {
+                    // SAFETY: SDL 3 declares SDL_SendGamepadEffect(Gamepad, const void *, int).
+                    unsafe {
+                        std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>(f)
+                    }
+                });
+                let gamepad_has_capsense = find(c"SDL_GamepadHasCapSense").ok().map(|f| {
+                    // SAFETY: SDL 3.6.0 declares (SDL_Gamepad *, SDL_GamepadCapSenseType).
+                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, c_int) -> bool>(f) }
+                });
+                let get_gamepad_capsense = find(c"SDL_GetGamepadCapSense").ok().map(|f| {
+                    // SAFETY: SDL 3.6.0 declares (SDL_Gamepad *, SDL_GamepadCapSenseType).
+                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, c_int) -> bool>(f) }
+                });
+                let version = {
+                    let f = find(c"SDL_GetVersion")?;
+                    // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
+                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn() -> c_int>(f)() }
+                };
+                let short_haptic_reports = supports_short_triton_haptics(version, send_gamepad_effect.is_some());
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
                         // SAFETY: SDL's export of that name, of that signature.
                         unsafe { std::mem::transmute::<Export, $ty>(f) }
                     },)*
+                    hid,
+                    send_gamepad_effect,
+                    gamepad_has_capsense,
+                    get_gamepad_capsense,
+                    short_haptic_reports,
+                    trigger_click_buttons: version >= SDL_VERSION_3_6_0,
                 })
             }
         }
@@ -161,15 +364,39 @@ api! {
     free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
     set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
     set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
+    set_event_enabled: c"SDL_SetEventEnabled" => unsafe extern "C" fn(u32, bool),
+    peep_events: c"SDL_PeepEvents" => unsafe extern "C" fn(*mut SdlEvent, c_int, c_int, u32, u32) -> c_int,
     update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
     get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
     open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
     close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
     gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
     get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
+    get_gamepad_vendor_for_id: c"SDL_GetGamepadVendorForID" => unsafe extern "C" fn(u32) -> u16,
+    get_gamepad_product_for_id: c"SDL_GetGamepadProductForID" => unsafe extern "C" fn(u32) -> u16,
     get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
     get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
+    get_num_gamepad_touchpads: c"SDL_GetNumGamepadTouchpads" => unsafe extern "C" fn(Gamepad) -> c_int,
+    get_gamepad_touchpad_finger: c"SDL_GetGamepadTouchpadFinger" => unsafe extern "C" fn(Gamepad, c_int, c_int, *mut bool, *mut f32, *mut f32, *mut f32) -> bool,
+    gamepad_has_sensor: c"SDL_GamepadHasSensor" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
+    set_gamepad_sensor_enabled: c"SDL_SetGamepadSensorEnabled" => unsafe extern "C" fn(Gamepad, c_int, bool) -> bool,
     rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
+}
+
+fn retain_latest_sensor_sample(samples: &mut [Option<SensorSample>; PADS], event: GamepadSensorEvent) {
+    if event._type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE
+        || !matches!(event.sensor, SDL_SENSOR_ACCEL | SDL_SENSOR_GYRO)
+        || event.sensor_timestamp == 0
+        || !event.data.iter().all(|value| value.is_finite())
+    { return; }
+    let slot = samples.iter().position(|sample| sample.as_ref().is_some_and(|s| s.which == event.which))
+        .or_else(|| samples.iter().position(Option::is_none));
+    let Some(slot) = slot else { return };
+    let sample = samples[slot].get_or_insert_with(|| SensorSample { which: event.which, ..Default::default() });
+    let target = if event.sensor == SDL_SENSOR_GYRO { &mut sample.gyro } else { &mut sample.accelerometer };
+    if target.is_none_or(|(_, ts)| event.sensor_timestamp > ts) {
+        *target = Some((event.data, event.sensor_timestamp));
+    }
 }
 
 impl Api {
@@ -209,6 +436,172 @@ impl Api {
         unsafe { text((self.get_error)()) }
     }
 
+    /// Open a second HIDAPI handle for the exact collection SDL assigned to
+    /// this joystick. On Windows HIDAPI opens with shared read/write access,
+    /// so this output handle does not take ownership of SDL's input stream.
+    fn open_haptics(&self, id: u32) -> Option<HidDevice> {
+        let hid = self.hid?;
+        // SAFETY: SDL returns a borrowed path for this live joystick ID.
+        let path = unsafe { (hid.get_joystick_path_for_id)(id) };
+        if path.is_null() {
+            return None;
+        }
+        // SAFETY: the path is the UTF-8 device path returned by SDL.
+        let handle = unsafe { (hid.open_path)(path) };
+        (!handle.is_null()).then_some(handle)
+    }
+
+    fn close_haptics(&self, handle: HidDevice) {
+        if let Some(hid) = self.hid {
+            // SAFETY: this is an open handle returned by SDL_hid_open_path.
+            unsafe { (hid.close)(handle) };
+        }
+    }
+
+    /// Sends one of the typed Triton output reports for a semantic pad event.
+    fn write_trackpad_haptic(
+        &self,
+        gamepad: Gamepad,
+        handle: Option<HidDevice>,
+        side: TritonTrackpadSide,
+        effect: super::steam::HapticEffect,
+        kind: super::steam::HapticReportKind,
+        script_id: u8,
+    ) -> Result<usize, c_int> {
+        let report = encode_trackpad_effect_report(side, effect, kind, script_id);
+        if self.short_haptic_reports {
+            let Some(send) = self.send_gamepad_effect else { return Err(-1) };
+            // SAFETY: the live gamepad belongs to this SDL-owning thread and
+            // the report is a bounded, typed Triton output payload.
+            return if unsafe { send(gamepad, report.as_ptr().cast(), report.len() as c_int) } {
+                Ok(report.len())
+            } else {
+                Err(-1)
+            };
+        }
+        let (Some(hid), Some(handle)) = (self.hid, handle) else { return Err(-1) };
+        // SAFETY: an open HIDAPI handle and a fixed, typed report buffer.
+        let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
+        if hid_write_succeeded(written, report.len()) { Ok(written as usize) } else { Err(written) }
+    }
+
+    /// Reads one finger from one of Triton's two SDL touchpads.
+    fn touchpad(&self, gamepad: Gamepad, index: c_int) -> super::steam::Touch {
+        // SAFETY: all SDL access is confined to this thread and the pad is open.
+        if unsafe { (self.get_num_gamepad_touchpads)(gamepad) } <= index {
+            return super::steam::Touch::default();
+        }
+        let (mut down, mut x, mut y, mut pressure) = (false, 0.5, 0.5, 0.0);
+        // SAFETY: pointers refer to writable locals and finger zero is queried on an open pad.
+        let ok = unsafe {
+            (self.get_gamepad_touchpad_finger)(
+                gamepad, index, 0, &mut down, &mut x, &mut y, &mut pressure,
+            )
+        };
+        if !ok || !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
+            return super::steam::Touch::default();
+        }
+        super::steam::Touch {
+            down,
+            x: x.clamp(0.0, 1.0),
+            y: y.clamp(0.0, 1.0),
+        }
+    }
+
+    /// Reads the newest gyro and accelerometer samples per SDL joystick instance.
+    /// Only the sensor update event type is enabled on this private SDL thread,
+    /// so consuming it cannot steal button/window events from another client.
+    fn sensor_samples(&self) -> [Option<SensorSample>; PADS] {
+        let mut events = [SdlEvent { padding: [0; SDL_EVENT_SIZE] }; SENSOR_EVENT_BATCH_SIZE];
+        let mut samples: [Option<SensorSample>; PADS] = [None; PADS];
+
+        // Drain a bounded number of full batches: a burst must not leave the
+        // mapper using an old sample, but event backlog must not stall polling.
+        for _ in 0..SENSOR_EVENT_MAX_BATCHES {
+            // SAFETY: PeepEvents writes at most SENSOR_EVENT_BATCH_SIZE complete
+            // SDL_Event unions into this array. The SDL queue is read only by
+            // the SDL-owning polling thread and only this event type is enabled.
+            let count = unsafe {
+                (self.peep_events)(
+                    events.as_mut_ptr(),
+                    events.len() as c_int,
+                    SDL_GETEVENT,
+                    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
+                    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
+                )
+            };
+            if count <= 0 {
+                break;
+            }
+            let count = (count as usize).min(events.len());
+            for event in events.iter().take(count) {
+                // SAFETY: the requested event range contains only sensor updates;
+                // compile-time assertions above pin the SDL event ABI.
+                let event = unsafe { event.sensor };
+                retain_latest_sensor_sample(&mut samples, event);
+            }
+            if count < events.len() {
+                break;
+            }
+        }
+        samples
+    }
+
+    /// Read a Triton capacitive sensor. SDL 3.6 uses the explicit Capsense API;
+    /// SDL 3.4 maps these inputs to MISC3..MISC6 buttons.
+    fn capsense(&self, gamepad: Gamepad, kind: c_int, fallback_button: c_int) -> bool {
+        if self.trigger_click_buttons {
+            if let (Some(has), Some(get)) = (self.gamepad_has_capsense, self.get_gamepad_capsense) {
+                // SAFETY: the live gamepad belongs to this SDL-owning thread.
+                return unsafe { has(gamepad, kind) && get(gamepad, kind) };
+            }
+            // MISC3/MISC4 become trigger-click buttons in SDL 3.6.
+            return false;
+        }
+        unsafe { (self.get_gamepad_button)(gamepad, fallback_button) }
+    }
+
+    /// The current extended state of an opened Steam Controller.
+    fn steam_input(
+        &self,
+        gamepad: Gamepad,
+        gyro: Option<([f32; 3], u64)>,
+        accelerometer: Option<([f32; 3], u64)>,
+    ) -> super::steam::Input {
+        const CAPSENSE_LEFT_STICK: c_int = 0;
+        const CAPSENSE_RIGHT_STICK: c_int = 1;
+        const CAPSENSE_LEFT_GRIP: c_int = 2;
+        const CAPSENSE_RIGHT_GRIP: c_int = 3;
+        let left = self.touchpad(gamepad, 0);
+        let right = self.touchpad(gamepad, 1);
+        let (gyro_data, gyro_timestamp_ns, gyro_valid) = gyro
+            .map(|(data, timestamp)| (data, timestamp, true)).unwrap_or(([0.0; 3], 0, false));
+        let (accel_data, accel_timestamp_ns, accelerometer_valid) = accelerometer
+            .map(|(data, timestamp)| (data, timestamp, true)).unwrap_or(([0.0; 3], 0, false));
+        let button = |index| unsafe { (self.get_gamepad_button)(gamepad, index) };
+        super::steam::Input {
+            left,
+            right,
+            left_click: button(SDL_GAMEPAD_BUTTON_TOUCHPAD),
+            left_stick_touch: self.capsense(gamepad, CAPSENSE_LEFT_STICK, SDL_GAMEPAD_BUTTON_MISC3),
+            right_stick_touch: self.capsense(gamepad, CAPSENSE_RIGHT_STICK, SDL_GAMEPAD_BUTTON_MISC4),
+            left_grip_touch: self.capsense(gamepad, CAPSENSE_LEFT_GRIP, SDL_GAMEPAD_BUTTON_MISC6),
+            right_grip_touch: self.capsense(gamepad, CAPSENSE_RIGHT_GRIP, SDL_GAMEPAD_BUTTON_MISC5),
+            gyro: gyro_data,
+            gyro_valid,
+            gyro_timestamp_ns,
+            accelerometer: accel_data,
+            accelerometer_valid,
+            accelerometer_timestamp_ns: accel_timestamp_ns,
+            paddles: [
+                button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE1),
+                button(SDL_GAMEPAD_BUTTON_LEFT_PADDLE2),
+                button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1),
+                button(SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2),
+            ],
+        }
+    }
+
     /// The pads SDL lists now, in the order they connected; `None` when SDL
     /// fails to say.
     fn gamepads(&self) -> Option<Vec<u32>> {
@@ -223,6 +616,44 @@ impl Api {
         // SAFETY: as above.
         unsafe { (self.free)(list.cast()) };
         Some(ids)
+    }
+}
+
+fn hid_write_succeeded(written: c_int, requested: usize) -> bool {
+    written >= 0 && (written as usize) >= requested
+}
+
+#[cfg(test)]
+mod haptic_transport_tests {
+    use super::*;
+
+    #[test]
+    fn windows_hidapi_padded_output_report_counts_as_success() {
+        assert!(hid_write_succeeded(4, 4));
+        assert!(hid_write_succeeded(10, 4));
+        assert!(!hid_write_succeeded(3, 4));
+        assert!(!hid_write_succeeded(0, 4));
+        assert!(!hid_write_succeeded(-1, 4));
+    }
+
+    #[test]
+    fn command_report_uses_zero_based_trackpad_indexes() {
+        use super::super::steam::HapticEffect;
+
+        assert_eq!(
+            encode_trackpad_haptic(
+                TritonTrackpadSide::Left,
+                HapticEffect { command: 0x01, gain_db: -3 },
+            ),
+            [0x82, 0x00, 0x01, 0xFD],
+        );
+        assert_eq!(
+            encode_trackpad_haptic(
+                TritonTrackpadSide::Right,
+                HapticEffect { command: 0x02, gain_db: -14 },
+            ),
+            [0x82, 0x01, 0x02, 0xF2],
+        );
     }
 }
 
@@ -355,9 +786,12 @@ fn sdl() -> Result<(Api, String), String> {
             (api.quit)();
             return Err(format!("SDL's gamepads did not start: {why}"));
         }
-        // Nothing reads SDL's events here: the state is read from the pads.
+        // Read pad state directly; only the timestamped gyro event type is enabled.
         (api.set_joystick_events_enabled)(false);
         (api.set_gamepad_events_enabled)(false);
+        // Keep only timestamped sensor updates; unrelated SDL events remain
+        // disabled so this private polling thread cannot accumulate input events.
+        (api.set_event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, true);
     }
     // SAFETY: as above.
     let version = unsafe { (api.get_version)() };
@@ -377,8 +811,265 @@ struct Pad {
     gamepad: Gamepad,
     name: String,
     raw: Raw,
+    state: PadState,
+    steam: Option<SteamPad>,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
+    /// Separate HID output handle for trackpad reports and the optional PCM stream.
+    haptics: Option<HidDevice>,
+    /// Suppress repeated warnings until an output write succeeds again.
+    haptics_write_warned: bool,
+}
+
+struct SteamPad {
+    processor: super::steam::Processor,
+    settings: super::steam::Settings,
+    gyro_enabled: bool,
+    accelerometer_enabled: bool,
+    pcm: Option<TritonPcmState>,
+}
+
+#[derive(Clone, Copy)]
+enum TritonPcmPhase {
+    Disarmed,
+    WaitingToArm(Instant),
+    Armed,
+    Backoff(Instant),
+}
+
+/// Experimental DualSense PadHaptics -> Triton internal-motor PCM sink.
+/// USB uses 8 kHz signed 16-bit; the Puck uses 8 kHz G.711 mu-law.
+struct TritonPcmState {
+    mode: u8,
+    downsample: usize,
+    frames_per_packet: usize,
+    packet_period: Duration,
+    sums: [f32; 2],
+    decimation_count: usize,
+    pending: VecDeque<[i16; 2]>,
+    phase: TritonPcmPhase,
+    last_content: Option<Instant>,
+    last_packet: Instant,
+    feedback_seen: bool,
+    feedback_need_more: [bool; 2],
+    feedback_error: bool,
+    feedback_last: Option<Instant>,
+}
+
+impl TritonPcmState {
+    fn new(puck: bool) -> Self {
+        Self {
+            mode: if puck { 8 } else { 0 },
+            downsample: 6,
+            frames_per_packet: if puck { 31 } else { 15 },
+            packet_period: if puck { Duration::from_micros(3_875) } else { Duration::from_micros(1_875) },
+            sums: [0.0; 2],
+            decimation_count: 0,
+            pending: VecDeque::with_capacity(320),
+            phase: TritonPcmPhase::Disarmed,
+            last_content: None,
+            last_packet: Instant::now(),
+            feedback_seen: false,
+            feedback_need_more: [false; 2],
+            feedback_error: false,
+            feedback_last: None,
+        }
+    }
+
+    fn ingest(&mut self, frames: &[[f32; 2]]) {
+        let now = Instant::now();
+        for frame in frames {
+            self.sums[0] += frame[0];
+            self.sums[1] += frame[1];
+            self.decimation_count += 1;
+            if self.decimation_count < self.downsample {
+                continue;
+            }
+            let scale = 1.0 / self.downsample as f32;
+            let left = (self.sums[0] * scale).clamp(-1.0, 1.0);
+            let right = (self.sums[1] * scale).clamp(-1.0, 1.0);
+            self.sums = [0.0; 2];
+            self.decimation_count = 0;
+            if left.abs().max(right.abs()) > 0.001 {
+                self.last_content = Some(now);
+            }
+            if self.pending.len() >= 320 {
+                self.pending.pop_front();
+            }
+            self.pending.push_back([
+                (left * 32767.0).round() as i16,
+                (right * 32767.0).round() as i16,
+            ]);
+        }
+    }
+
+    fn record_feedback(&mut self, actuator: u8, status: u8) {
+        if actuator > 1 {
+            return;
+        }
+        self.feedback_seen = true;
+        self.feedback_last = Some(Instant::now());
+        self.feedback_need_more[actuator as usize] = status & 0x04 != 0;
+        if status & 0x53 != 0 {
+            // Overrun, stream-stopped or config-rejected are transport faults.
+            self.feedback_error = true;
+        }
+    }
+
+    fn read_feedback(&mut self, hid: HidApi, handle: HidDevice) {
+        let Some(read) = hid.read_timeout else { return };
+        for _ in 0..8 {
+            let mut report = [0u8; 64];
+            // SAFETY: timeout=0 makes this a non-blocking read into a fixed buffer.
+            let count = unsafe { read(handle, report.as_mut_ptr(), report.len(), 0) };
+            if count <= 0 {
+                break;
+            }
+            if count >= 3 && report[0] == 0x44 {
+                self.record_feedback(report[1], report[2]);
+            }
+        }
+    }
+
+    fn write_config(&self, hid: HidApi, handle: HidDevice, operation: u8) -> bool {
+        let report = [0x86, operation, 2, if operation == 2 { self.mode } else { 0 }];
+        // SAFETY: the raw HID handle is owned by this SDL thread; report is a
+        // four-byte output-only Triton stream configuration.
+        let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
+        hid_write_succeeded(written, report.len())
+    }
+
+    fn packet(&mut self) -> [u8; 64] {
+        let mut report = [0u8; 64];
+        report[0] = 0x88;
+        if self.mode == 0 {
+            report[1] = 30;
+            for index in 0..self.frames_per_packet {
+                let frame = self.pending.pop_front().unwrap_or([0, 0]);
+                let left = frame[0].to_le_bytes();
+                let right = frame[1].to_le_bytes();
+                let offset = 2 + index * 2;
+                report[offset..offset + 2].copy_from_slice(&left);
+                let right_offset = 33 + index * 2;
+                report[right_offset..right_offset + 2].copy_from_slice(&right);
+            }
+        } else {
+            report[1] = 31;
+            for index in 0..self.frames_per_packet {
+                let frame = self.pending.pop_front().unwrap_or([0, 0]);
+                report[2 + index] = linear_to_mulaw(frame[0]);
+                report[33 + index] = linear_to_mulaw(frame[1]);
+            }
+        }
+        report
+    }
+
+    fn tick(&mut self, hid: Option<HidApi>, handle: Option<HidDevice>) {
+        let (Some(hid), Some(handle)) = (hid, handle) else { return };
+        const HANGOVER: Duration = Duration::from_secs(2);
+        const ARM_DELAY: Duration = Duration::from_millis(10);
+        const RETRY_DELAY: Duration = Duration::from_millis(250);
+        let now = Instant::now();
+        self.read_feedback(hid, handle);
+        let recent = self.last_content.is_some_and(|last| now.saturating_duration_since(last) < HANGOVER);
+        match self.phase {
+            TritonPcmPhase::Disarmed if recent => {
+                if self.write_config(hid, handle, 1) {
+                    self.phase = TritonPcmPhase::WaitingToArm(now + ARM_DELAY);
+                } else {
+                    self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
+                    tracing::warn!("Steam Controller PCM: failed to stop a previous stream before arming");
+                }
+            }
+            TritonPcmPhase::WaitingToArm(at) if now >= at => {
+                if recent && self.write_config(hid, handle, 2) {
+                    self.phase = TritonPcmPhase::Armed;
+                    self.last_packet = now;
+                    self.feedback_seen = false;
+                    self.feedback_need_more = [false; 2];
+                    self.feedback_error = false;
+                    self.feedback_last = None;
+                    tracing::info!(mode = self.mode, "Steam Controller PCM stream armed");
+                } else {
+                    self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
+                    tracing::warn!("Steam Controller PCM: stream configuration failed");
+                }
+            }
+            TritonPcmPhase::WaitingToArm(_) => {}
+            TritonPcmPhase::Backoff(at) if now >= at && recent => {
+                self.phase = TritonPcmPhase::Disarmed;
+            }
+            TritonPcmPhase::Backoff(at) if now >= at => {
+                self.phase = TritonPcmPhase::Disarmed;
+            }
+            TritonPcmPhase::Backoff(_) => {}
+            TritonPcmPhase::Armed if !recent => {
+                let _ = self.write_config(hid, handle, 1);
+                self.phase = TritonPcmPhase::Disarmed;
+                self.pending.clear();
+                tracing::info!("Steam Controller PCM stream disarmed after idle hangover");
+            }
+            TritonPcmPhase::Armed => {
+                if self.feedback_error {
+                    let _ = self.write_config(hid, handle, 1);
+                    self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
+                    self.pending.clear();
+                    self.feedback_error = false;
+                    tracing::warn!("Steam Controller PCM feedback reported overrun, stop or configuration failure");
+                    return;
+                }
+                let feedback_fresh = self.feedback_seen
+                    && self.feedback_last.is_some_and(|last| now.saturating_duration_since(last) < Duration::from_millis(100));
+                let requested_by_device = self.feedback_need_more[0] || self.feedback_need_more[1];
+                let mut sent = 0;
+                while now.saturating_duration_since(self.last_packet) >= self.packet_period
+                    && (!feedback_fresh || requested_by_device)
+                    && sent < 4
+                {
+                    let report = self.packet();
+                    // SAFETY: the handle and fixed-size 0x88 report belong to this SDL thread.
+                    let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
+                    if !hid_write_succeeded(written, report.len()) {
+                        let _ = self.write_config(hid, handle, 1);
+                        self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
+                        tracing::warn!(written, "Steam Controller PCM: HID output failed; stream stopped");
+                        break;
+                    }
+                    self.last_packet += self.packet_period;
+                    self.feedback_need_more = [false; 2];
+                    sent += 1;
+                }
+            }
+            TritonPcmPhase::Disarmed => {}
+        }
+    }
+
+    fn stop(&mut self, hid: Option<HidApi>, handle: Option<HidDevice>) {
+        if matches!(self.phase, TritonPcmPhase::Armed | TritonPcmPhase::WaitingToArm(_)) {
+            if let (Some(hid), Some(handle)) = (hid, handle) {
+                let _ = self.write_config(hid, handle, 1);
+            }
+        }
+        self.phase = TritonPcmPhase::Disarmed;
+        self.pending.clear();
+        self.last_content = None;
+        self.feedback_seen = false;
+        self.feedback_need_more = [false; 2];
+        self.feedback_error = false;
+        self.feedback_last = None;
+    }
+}
+
+fn linear_to_mulaw(sample: i16) -> u8 {
+    const BIAS: i32 = 0x84;
+    const CLIP: i32 = 32_635;
+    const SEGMENT_ENDS: [i32; 8] = [0xFF, 0x1FF, 0x3FF, 0x7FF, 0xFFF, 0x1FFF, 0x3FFF, 0x7FFF];
+    let value = i32::from(sample);
+    let sign = if value < 0 { 0x80 } else { 0 };
+    let magnitude = value.abs().min(CLIP) + BIAS;
+    let segment = SEGMENT_ENDS.iter().position(|end| magnitude <= *end).unwrap_or(7);
+    let mantissa = (magnitude >> (segment + 3)) & 0x0F;
+    !(sign | ((segment as i32) << 4) | mantissa) as u8
 }
 
 /// A pad's state as SDL gives it: our button bits, the axes.
@@ -395,13 +1086,42 @@ fn buttons_from(mut pressed: impl FnMut(c_int) -> bool) -> u32 {
         .fold(0, |all, (_, bit)| all | bit)
 }
 
+fn state_down(state: PadState) -> u32 {
+    u32::from(host::xinput_buttons(state.buttons))
+        | u32::from(state.left_trigger >= 0.5) << 16
+        | u32::from(state.right_trigger >= 0.5) << 17
+}
+
+fn raw_button_is_forwarded(button: c_int, steam_mapper_enabled: bool) -> bool {
+    button != SDL_GAMEPAD_BUTTON_TOUCHPAD || !steam_mapper_enabled
+}
+
 impl Raw {
-    fn read(api: &Api, gamepad: Gamepad) -> Raw {
-        // SAFETY: an open gamepad and SDL's button and axis numbers.
+    fn read(api: &Api, gamepad: Gamepad, steam_mapper_enabled: bool) -> Raw {
+        // SAFETY: an open gamepad and SDL's button and axis numbers. With the
+        // opt-in Steam mapper enabled, TOUCHPAD (20) is consumed separately as
+        // left-pad click; otherwise it retains its ordinary VIEW mapping.
         unsafe {
             Raw {
-                buttons: buttons_from(|button| (api.get_gamepad_button)(gamepad, button)),
-                axes: std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int)),
+                buttons: buttons_from(|button| {
+                    raw_button_is_forwarded(button, steam_mapper_enabled)
+                        && (api.get_gamepad_button)(gamepad, button)
+                }),
+                axes: {
+                    let mut axes = std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int));
+                    // SDL 3.6.0 maps Triton's digital trigger clicks to MISC3/4.
+                    // Preserve them for the title as a fully pressed trigger,
+                    // while 3.4.x continues to use the analog axes unchanged.
+                    if steam_mapper_enabled && api.trigger_click_buttons {
+                        if (api.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC3) {
+                            axes[4] = i16::MAX;
+                        }
+                        if (api.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC4) {
+                            axes[5] = i16::MAX;
+                        }
+                    }
+                    axes
+                },
             }
         }
     }
@@ -451,6 +1171,7 @@ struct Thread<'a> {
     refused: Vec<u32>,
     /// SDL refused a rumble (said once).
     rumble_refused: bool,
+    steam_settings: super::steam::Settings,
 }
 
 /// The thread that owns SDL: starts it, tells `ready` how it went, then
@@ -470,6 +1191,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         changes: [0; PADS],
         refused: Vec::new(),
         rumble_refused: false,
+        steam_settings: super::steam::Settings::from_env(),
     };
     // The first poll sees the pads there are.
     thread.tick();
@@ -491,6 +1213,7 @@ impl Thread<'_> {
         self.plug();
         self.read();
         self.rumble();
+        self.pcm();
     }
 
     /// Closes the pads that went, opens those that came.
@@ -507,9 +1230,17 @@ impl Thread<'_> {
                 continue;
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
+            let mut pad = self.pads[slot].take().expect("checked above");
+            if let Some(steam) = pad.steam.as_mut() {
+                if let Some(pcm) = steam.pcm.as_mut() {
+                    pcm.stop(self.api.hid, pad.haptics);
+                }
+            }
+            if let Some(handle) = pad.haptics {
+                self.api.close_haptics(handle);
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
-            self.pads[slot] = None;
             lock(&self.shared.pads)[slot] = None;
         }
         self.refused.retain(|id| listed.contains(id));
@@ -534,20 +1265,81 @@ impl Thread<'_> {
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
             let is_playstation = is_playstation_name(&name);
-            tracing::info!(slot, is_playstation, "host pads: connected: {name}");
-            let raw = Raw::read(&self.api, gamepad);
+            // SDL's public VID/PID API is stable since SDL 3.2. Identify Triton
+            // by hardware IDs, never by its localized/display name.
+            let vendor = unsafe { (self.api.get_gamepad_vendor_for_id)(id) };
+            let product = unsafe { (self.api.get_gamepad_product_for_id)(id) };
+            let is_steam = super::steam::is_device(vendor, product);
+            tracing::info!(slot, is_playstation, is_steam, vendor = format_args!("{vendor:#06x}"), product = format_args!("{product:#06x}"), "host pads: connected: {name}");
+            let steam_mapper_enabled = is_steam && self.steam_settings.enabled;
+            let raw = Raw::read(&self.api, gamepad, steam_mapper_enabled);
+            let state = raw.state();
+            let haptics = if is_steam
+                && ((self.steam_settings.haptics_enabled() && !self.api.short_haptic_reports)
+                    || self.steam_settings.pcm_bridge_enabled())
+            {
+                let handle = self.api.open_haptics(id);
+                if handle.is_none() {
+                    tracing::warn!(slot, "Steam Controller trackpad haptics unavailable: SDL HIDAPI output handle could not be opened");
+                }
+                handle
+            } else {
+                None
+            };
+            if is_steam && self.steam_settings.pcm_bridge_enabled() && haptics.is_none() {
+                tracing::warn!(slot, "Steam Controller PCM bridge unavailable: raw HIDAPI output handle could not be opened");
+            }
+            let steam = if steam_mapper_enabled {
+                let wants_gyro = self.steam_settings.gyro_enabled();
+                let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
+                let gyro_enabled = has_gyro && unsafe {
+                    (self.api.set_gamepad_sensor_enabled)(gamepad, SDL_SENSOR_GYRO, true)
+                };
+                if wants_gyro && !gyro_enabled {
+                    tracing::warn!(slot, "Steam Controller gyro is unavailable; touchpads and buttons remain enabled");
+                }
+                let wants_accelerometer = self.steam_settings.accelerometer_enabled();
+                let has_accelerometer = wants_accelerometer && unsafe {
+                    (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_ACCEL)
+                };
+                let accelerometer_enabled = has_accelerometer && unsafe {
+                    (self.api.set_gamepad_sensor_enabled)(gamepad, SDL_SENSOR_ACCEL, true)
+                };
+                if wants_accelerometer && !accelerometer_enabled {
+                    tracing::warn!(slot, "Steam Controller accelerometer is unavailable; shake actions remain inactive");
+                }
+                Some(SteamPad {
+                    processor: super::steam::Processor::default(),
+                    settings: self.steam_settings,
+                    gyro_enabled,
+                    accelerometer_enabled,
+                    pcm: self.steam_settings.pcm_bridge_enabled().then(|| {
+                        TritonPcmState::new(matches!(product, 0x1304 | 0x1305))
+                    }),
+                })
+            } else {
+                None
+            };
+            if is_steam && self.steam_settings.enabled {
+                let touchpads = unsafe { (self.api.get_num_gamepad_touchpads)(gamepad) };
+                tracing::info!(slot, touchpads, "Steam Controller 2026 extended input enabled");
+            }
             self.pads[slot] = Some(Pad {
                 id,
                 gamepad,
                 name,
                 raw,
+                state,
+                steam,
                 rumble: None,
+                haptics,
+                haptics_write_warned: false,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
                 id,
-                state: raw.state(),
-                down: raw.down(),
+                state,
+                down: if is_steam { state_down(state) } else { raw.down() },
                 changes: self.changes[slot],
                 is_playstation,
             });
@@ -556,19 +1348,79 @@ impl Thread<'_> {
 
     /// The open pads' states into the snapshot.
     fn read(&mut self) {
+        // Avoid touching SDL's event queue or reserving the sensor buffer when
+        // no enabled Steam pad is currently consuming gyro input.
+        let read_sensors = self.pads.iter().flatten().any(|pad| {
+            pad.steam.as_ref().is_some_and(|steam| steam.gyro_enabled || steam.accelerometer_enabled)
+        });
+        let sensor_samples = if read_sensors { self.api.sensor_samples() } else { [None; PADS] };
         let mut changed = [None; PADS];
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else {
                 continue;
             };
-            let raw = Raw::read(&self.api, pad.gamepad);
-            if raw != pad.raw {
-                pad.raw = raw;
+            let raw = Raw::read(&self.api, pad.gamepad, pad.steam.is_some());
+            let mut state = raw.state();
+            let mut down = raw.down();
+            if let Some(steam) = &mut pad.steam {
+                let sample = sensor_samples.iter().flatten().find(|sample| sample.which == pad.id);
+                let gyro = if steam.gyro_enabled { sample.and_then(|sample| sample.gyro) } else { None };
+                let accelerometer = if steam.accelerometer_enabled {
+                    sample.and_then(|sample| sample.accelerometer)
+                } else { None };
+                let input = self.api.steam_input(pad.gamepad, gyro, accelerometer);
+                let output = steam.processor.update(input, state, steam.settings);
+                state = output.pad;
+                down = state_down(state);
+                if output.mouse_delta != [0, 0] {
+                    crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
+                }
+                if pad.haptics.is_some() || self.api.short_haptic_reports {
+                    for (side, effect) in [
+                        (TritonTrackpadSide::Left, output.haptics.left),
+                        (TritonTrackpadSide::Right, output.haptics.right),
+                    ] {
+                        let Some(effect) = effect else {
+                            continue;
+                        };
+                        let effect = effect.with_intensity(steam.settings.haptic_intensity_percent);
+                        match self.api.write_trackpad_haptic(
+                            pad.gamepad, pad.haptics, side, effect,
+                            steam.settings.haptic_report, steam.settings.haptic_script_id,
+                        ) {
+                            Ok(_) => {
+                                if pad.haptics_write_warned {
+                                    tracing::info!(slot, "Steam Controller trackpad haptic HID writes resumed");
+                                    pad.haptics_write_warned = false;
+                                }
+                            }
+                            Err(written) => {
+                                if !pad.haptics_write_warned {
+                                    tracing::warn!(
+                                        slot,
+                                        side = side.report_value(),
+                                        command = effect.command,
+                                        gain_db = effect.gain_db,
+                                        written,
+                                        "Steam Controller trackpad haptic HID write failed; retaining the handle and retrying on the next haptic event"
+                                    );
+                                    pad.haptics_write_warned = true;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let state_changed = raw != pad.raw || state != pad.state;
+            pad.raw = raw;
+            pad.state = state;
+            if state_changed {
                 self.changes[slot] = self.changes[slot].wrapping_add(1);
                 changed[slot] = Some(Snapshot {
                     id: pad.id,
-                    state: raw.state(),
-                    down: raw.down(),
+                    state,
+                    down,
                     changes: self.changes[slot],
                     is_playstation: is_playstation_name(&pad.name),
                 });
@@ -582,6 +1434,25 @@ impl Thread<'_> {
                 }
             }
         }
+    }
+
+    /// Feeds the optional DualSense PadHaptics mix to one connected Triton
+    /// output. The PCM queue is drained only by this SDL-owning thread.
+    fn pcm(&mut self) {
+        let sink = self.pads.iter().position(|pad| {
+            pad.as_ref().is_some_and(|pad| {
+                pad.haptics.is_some()
+                    && pad.steam.as_ref().is_some_and(|steam| steam.pcm.is_some())
+            })
+        });
+        super::steam::set_pcm_consumer_active(sink.is_some());
+        let Some(slot) = sink else { return };
+        let Some(pad) = self.pads[slot].as_mut() else { return };
+        let Some(steam) = pad.steam.as_mut() else { return };
+        let Some(pcm) = steam.pcm.as_mut() else { return };
+        let frames = super::steam::take_pcm_samples(2_048);
+        pcm.ingest(&frames);
+        pcm.tick(self.api.hid, pad.haptics);
     }
 
     /// Sends the speeds the title asked for, and again those held (a request
@@ -601,7 +1472,11 @@ impl Thread<'_> {
             let Some(request) = asked[slot].or(held) else {
                 continue;
             };
-            let speeds @ (low, high) = request.speeds();
+            let (requested_low, requested_high) = request.speeds();
+            let speeds = pad.steam.as_ref().map_or((requested_low, requested_high), |steam| {
+                steam.settings.grip_rumble_speeds(requested_low, requested_high)
+            });
+            let (low, high) = speeds;
             let stop = speeds == (0, 0);
             // SAFETY: an open gamepad.
             let sent = unsafe {
@@ -626,7 +1501,16 @@ impl Thread<'_> {
 
     /// Closes the pads and stops SDL.
     fn stop(&mut self) {
-        for pad in self.pads.iter_mut().filter_map(Option::take) {
+        super::steam::set_pcm_consumer_active(false);
+        for mut pad in self.pads.iter_mut().filter_map(Option::take) {
+            if let Some(steam) = pad.steam.as_mut() {
+                if let Some(pcm) = steam.pcm.as_mut() {
+                    pcm.stop(self.api.hid, pad.haptics);
+                }
+            }
+            if let Some(handle) = pad.haptics {
+                self.api.close_haptics(handle);
+            }
             // SAFETY: an open gamepad, closed once.
             unsafe { (self.api.close_gamepad)(pad.gamepad) };
         }
@@ -652,6 +1536,136 @@ fn pump() {
 mod tests {
     use super::*;
 
+    fn sensor_event(which: u32, sensor: i32, timestamp: u64, data: [f32; 3]) -> GamepadSensorEvent {
+        GamepadSensorEvent { _type: SDL_EVENT_GAMEPAD_SENSOR_UPDATE, _reserved: 0, _timestamp: timestamp, which, sensor, data, sensor_timestamp: timestamp }
+    }
+
+    #[test]
+    fn short_triton_haptics_are_enabled_only_for_sdl_3_6_or_newer() {
+        assert!(!supports_short_triton_haptics(3_004_020, true));
+        assert!(!supports_short_triton_haptics(3_006_000, false));
+        assert!(supports_short_triton_haptics(3_006_000, true));
+        assert!(supports_short_triton_haptics(3_007_000, true));
+    }
+
+    #[test]
+    fn trigger_click_button_ids_match_sdl_36_mapping() {
+        assert_eq!(SDL_GAMEPAD_BUTTON_MISC3, 22);
+        assert_eq!(SDL_GAMEPAD_BUTTON_MISC4, 23);
+    }
+
+    #[test]
+    fn trackpad_haptic_report_has_expected_wire_layout() {
+        let left = encode_trackpad_haptic(
+            TritonTrackpadSide::Left,
+            super::super::steam::HapticEffect { command: 0x01, gain_db: -3 },
+        );
+        let right = encode_trackpad_haptic(
+            TritonTrackpadSide::Right,
+            super::super::steam::HapticEffect { command: 0x02, gain_db: -14 },
+        );
+        assert_eq!(left, [0x82, 0, 0x01, (-3_i8) as u8]);
+        assert_eq!(right, [0x82, 1, 0x02, (-14_i8) as u8]);
+    }
+
+    #[test]
+    fn sdl_sensor_event_layout_matches_the_sdl3_abi() {
+        assert_eq!(std::mem::size_of::<GamepadSensorEvent>(), 48);
+        assert_eq!(std::mem::size_of::<SdlEvent>(), SDL_EVENT_SIZE);
+        assert_eq!(std::mem::align_of::<SdlEvent>(), 8);
+    }
+
+    #[test]
+    fn newest_gyro_sample_wins_per_joystick_instance() {
+        let mut samples = [None; PADS];
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 0.0, 0.0]));
+        retain_latest_sensor_sample(&mut samples, sensor_event(19, SDL_SENSOR_GYRO, 110, [0.0, 1.0, 0.0]));
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 120, [0.0, 0.0, 1.0]));
+        assert_eq!(samples[0].and_then(|s| s.gyro), Some(([0.0, 0.0, 1.0], 120)));
+        assert_eq!(samples[1].and_then(|s| s.gyro), Some(([0.0, 1.0, 0.0], 110)));
+    }
+
+    #[test]
+    fn invalid_or_non_gyro_sensor_events_are_ignored() {
+        let mut samples = [None; PADS];
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 0, [1.0, 0.0, 0.0]));
+        let mut wrong_type = sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 0.0, 0.0]);
+        wrong_type._type = 0;
+        retain_latest_sensor_sample(&mut samples, wrong_type);
+        let mut wrong_sensor = sensor_event(17, 99, 100, [1.0, 0.0, 0.0]);
+        retain_latest_sensor_sample(&mut samples, wrong_sensor);
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 120, [f32::NAN, 0.0, 0.0]));
+        assert!(samples.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn gyro_and_accelerometer_samples_are_kept_independently_per_device() {
+        let mut samples = [None; PADS];
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 0.0, 0.0]));
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_ACCEL, 110, [0.0, 9.8, 0.0]));
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 120, [0.0, 1.0, 0.0]));
+        let sample = samples[0].unwrap();
+        assert_eq!(sample.which, 17);
+        assert_eq!(sample.gyro, Some(([0.0, 1.0, 0.0], 120)));
+        assert_eq!(sample.accelerometer, Some(([0.0, 9.8, 0.0], 110)));
+    }
+
+    #[test]
+    fn extended_haptic_report_encoders_have_report_specific_side_tables() {
+        use super::super::steam::{HapticEffect, HapticReportKind};
+        let effect = HapticEffect { command: 0x01, gain_db: -3 };
+        assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Left, effect, HapticReportKind::Pulse, 3), [0x81, 1, 0xCC, 0x01, 0, 0, 1, 0]);
+        assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Right, effect, HapticReportKind::LfoTone, 3), [0x83, 1, 0xFD, 190, 0, 45, 0, 0, 0, 0]);
+        assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Left, effect, HapticReportKind::LogSweep, 3), [0x84, 0, 0xFD, 80, 0, 150, 0, 64, 1]);
+        assert_eq!(encode_trackpad_effect_report(TritonTrackpadSide::Right, effect, HapticReportKind::Script, 3), [0x85, 1, 3, 0xFD]);
+    }
+
+    #[test]
+    fn triton_pcm_feedback_requests_control_the_packet_pacer() {
+        let mut pcm = TritonPcmState::new(false);
+        pcm.record_feedback(0, 0x08); // left actuator has enough buffered data
+        assert!(pcm.feedback_seen);
+        assert!(!pcm.feedback_need_more[0]);
+        pcm.record_feedback(1, 0x04); // right actuator needs more data
+        assert!(pcm.feedback_need_more[1]);
+        pcm.record_feedback(0, 0x01); // overrun is a hard stream fault
+        assert!(pcm.feedback_error);
+    }
+
+    #[test]
+    fn triton_pcm_packets_have_fixed_64_byte_layout_and_silence_padding() {
+        let mut usb = TritonPcmState::new(false);
+        let report = usb.packet();
+        assert_eq!(report.len(), 64);
+        assert_eq!(report[0], 0x88);
+        assert_eq!(report[1], 30);
+        assert!(report[2..].iter().all(|byte| *byte == 0));
+
+        let mut puck = TritonPcmState::new(true);
+        let report = puck.packet();
+        assert_eq!(report.len(), 64);
+        assert_eq!(report[0], 0x88);
+        assert_eq!(report[1], 31);
+        assert!(report[2..].iter().all(|byte| *byte == 0xFF));
+    }
+
+    #[test]
+    fn triton_pcm_downsampling_produces_the_expected_packet_frame_count() {
+        let mut usb = TritonPcmState::new(false);
+        usb.ingest(&vec![[0.5, -0.5]; 90]);
+        assert_eq!(usb.pending.len(), 15);
+        let mut puck = TritonPcmState::new(true);
+        puck.ingest(&vec![[0.5, -0.5]; 186]);
+        assert_eq!(puck.pending.len(), 31);
+    }
+
+    #[test]
+    fn triton_pcm_mulaw_has_expected_silence_and_polarity() {
+        assert_eq!(linear_to_mulaw(0), 0xFF);
+        assert_eq!(linear_to_mulaw(32_767), 0x80);
+        assert_eq!(linear_to_mulaw(-32_767), 0x00);
+    }
+
     #[test]
     fn explicit_native_wins_over_sdl_without_changing_other_modes() {
         use super::super::playstation::Mode;
@@ -661,6 +1675,13 @@ mod tests {
             assert_eq!(prefer_hid(Mode::Auto, sdl), !sdl);
             assert_eq!(prefer_hid(Mode::Both, sdl), !sdl);
         }
+    }
+
+    #[test]
+    fn steam_touchpad_click_is_consumed_only_when_extended_mapper_is_enabled() {
+        assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, false));
+        assert!(!raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, true));
+        assert!(raw_button_is_forwarded(4, true));
     }
 
     #[test]
