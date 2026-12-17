@@ -54,6 +54,7 @@ The relevant switches are independent:
 |---|---|---:|
 | **Steam Controller 2026** | Enables the Triton input mapper | Off |
 | **Steam Controller Trackpad Haptics** | Enables discrete trackpad click/tick feedback | Off |
+| **Steam Controller Trigger Haptics** | Routes the game's separate L2/R2 rumble channels to the matching grip-side haptic actuator | Off |
 | **DualSense PadHaptics to Steam Controller** | Enables the experimental PCM bridge to the internal grip pair | Off |
 
 **Trackpad Haptic Intensity** adjusts the relative level of the discrete
@@ -211,10 +212,12 @@ The default command report is `0x82`:
 | Gain | Signed dB value, clamped to the protocol range used by the mapper |
 
 Do not reuse the side table from other Triton report families. The `0x82`
-selector is zero-based. Diagnostic encoders for `0x81`, `0x83`, `0x84`
-and `0x85` are available through environment settings, but they are not
-launcher controls and none has physical acceptance evidence in this branch.
-The normal report selection remains `command` (`0x82`).
+selector is zero-based. The `0x83` tone report is also used by the optional
+trigger-to-grip route, where its side table is 3/4 rather than the trackpad
+selectors. Diagnostic encoders for `0x81`, `0x84` and `0x85` remain
+available through environment settings, but are not launcher controls and
+have no physical acceptance evidence in this branch. The normal trackpad
+report selection remains `command` (`0x82`).
 
 A failed HID write retains the optional handle and retries on a later haptic
 event. Repeated warnings are suppressed until a write succeeds. Failure to
@@ -233,6 +236,48 @@ the PCM bridge. The exact physical actuator routing of the `0x80` low/high
 channels has not been confirmed on USB/Puck hardware. Treat them as the
 general rumble/grip candidate path, not as verified independent left/right
 grip control.
+
+## Trigger rumble / grip-side haptics
+
+The **Steam Controller Trigger Haptics** switch routes the two trigger-specific
+levels from the game's GameInput `SetRumble` call to Triton's corresponding
+grip-side haptic actuators. The call carries four floats: low/high general
+rumble plus independent left/right trigger channels. VODKA now captures the
+last two independently of whether a PlayStation controller is connected; the
+DualSense path continues to consume them separately when enabled.
+
+For each nonzero channel the SDL polling thread sends a typed `0x83` tone
+report through the secondary raw HIDAPI output handle:
+
+| Field | Value |
+|---|---|
+| Report ID | `0x83` (tone) |
+| Side | `3` left grip, `4` right grip |
+| Gain | The channel level mapped to -23..0 dB |
+| Carrier | 185 Hz |
+| Duration | 250 ms |
+
+The report is renewed every 150 ms while the channel stays active. A changed
+level can update after a 30 ms minimum gap. Once a channel reaches zero, VODKA
+stops renewing it and the finite firmware tone expires naturally (up to
+250 ms release tail). Left and right channels are encoded and scheduled
+independently. Writes stay on the SDL polling thread; this path does not add
+Steamworks or Steam Input as a runtime dependency.
+
+This is **trigger-rumble emulation**, not adaptive-trigger resistance and not
+a motor physically mounted inside either trigger. Each trigger channel drives
+the corresponding grip-side haptic actuator. The controller does not provide
+DualSense-style adaptive trigger travel/resistance through this path. The
+report layout and grip side values follow the independently reverse-engineered
+Triton tone implementation in
+[FlexInput](https://github.com/x-iso/FlexInput/blob/main/crates/devices/src/steam_haptics.rs);
+this is community protocol research, not an official Valve application API.
+
+The switch requires **Steam Controller 2026** and defaults off for new
+configurations and older configurations missing the field. A successful HID
+write only confirms that the host accepted the report; the physical effect
+still requires USB/Puck hardware validation. This switch is separate from
+trackpad haptics, general low/high rumble and the PadHaptics PCM bridge.
 
 ## DualSense PadHaptics PCM bridge
 
@@ -296,6 +341,9 @@ At minimum:
 - identify the actual output collection/interface used by USB and Puck;
 - verify left/right `0x82` click and tick effects at conservative gains;
 - test `0x80` low-only/high-only/both/stop and document physical routing;
+- test `0x83` left-trigger-only/right-trigger-only/both/release and confirm
+  that side 3 and side 4 activate the intended grip actuators;
+- verify the trigger tone release tail, level changes and interaction with PCM;
 - verify PCM `0x86` configure/disable, `0x88` packet format and pacing;
 - check PCM latency, underrun/overrun behavior, idle disarm and recovery;
 - test reconnect, process exit and write failure for stuck output;
@@ -314,6 +362,10 @@ At minimum:
   **Steam Controller Trackpad Haptics**, then restart. Check whether the log
   reports an unavailable output handle or a failed write. A successful write
   does not prove a physical effect.
+- **No trigger haptics:** enable **Steam Controller 2026** and
+  **Steam Controller Trigger Haptics**, then restart. Trigger channels are
+  converted to finite tones on the corresponding grip actuator; this is not
+  adaptive-trigger resistance. Check the log for a raw HID output failure.
 - **PCM does not start:** enable **Steam Controller 2026** and the PCM Bridge
   switch; use USB/Puck; check that the raw HIDAPI output handle opened. PCM
   output failures are logged and cause the stream to stop and retry.

@@ -1,5 +1,7 @@
 // English keys are also the fallback strings used by the launcher.
 export default {
+  "Steam Controller Trigger Haptics": "Тактильная отдача курков Steam Controller",
+  "Map the game’s separate left/right trigger-rumble channels to the matching grip haptic actuators. Experimental; this is not adaptive-trigger resistance.": "Передаёт отдельные каналы отдачи левого и правого курков на соответствующие тактильные приводы рукояток. Экспериментально; адаптивного сопротивления курков здесь нет.",
   "Settings profile": "Профиль настроек",
   "Manage profiles": "Управление профилями",
   "Choose the settings to use next time you play.": "Выберите настройки для следующего запуска игры.",

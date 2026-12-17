@@ -36,7 +36,8 @@ haptics status and hardware acceptance, see the
 | Digital trigger clicks | Not split out by the newer mapping | MISC3/MISC4 |
 | Gyro and accelerometer sensor events | SDL sensor API | SDL sensor API |
 | General rumble `0x80` | `SDL_RumbleGamepad` | `SDL_RumbleGamepad` |
-| Short reports `0x81`–`0x85` | Raw HIDAPI output handle | `SDL_SendGamepadEffect` when version/export checks pass |
+| Short trackpad reports `0x81`–`0x85` | Raw HIDAPI output handle | `SDL_SendGamepadEffect` when version/export checks pass |
+| Trigger tone report `0x83` (grip sides 3/4) | Raw HIDAPI output handle | Raw HIDAPI output handle |
 | PCM `0x86`/`0x88` | Raw HIDAPI output handle | Raw HIDAPI output handle |
 
 The `SDL_SendGamepadEffect` symbol exists in older SDL versions too.
@@ -84,6 +85,16 @@ on a later semantic event. Physical output still requires hardware validation.
 
 ## PCM compatibility boundary
 
+Trigger rumble also uses the raw HIDAPI output handle on both runtime paths.
+It does not go through `SDL_SendGamepadEffect`: the `0x83` tone message
+selects grip actuators using side values 3 (left) and 4 (right), rather than
+the trackpad side tables. The launcher exposes **Steam Controller Trigger
+Haptics** separately; it is off by default. Active channels send a 185 Hz,
+250 ms tone, renewed every 150 ms. Zero stops renewal and the finite tone
+expires naturally. This is an experimental grip-side emulation of the game's
+L2/R2 rumble values, not adaptive trigger resistance; physical routing has not
+been verified.
+
 The PCM path is independent of the SDL short-haptics API. It uses the same
 output-capable HIDAPI handle to send:
 
@@ -103,9 +114,9 @@ remain unverified on physical USB/Puck hardware.
 ## Launcher and runtime integrity
 
 The launcher exposes controller features under **Settings → Controller →
-Steam Controller (2026)**. The Steam Controller mapper, trackpad haptics and
-PCM bridge are separate switches. The mapper, trackpad haptics and PCM bridge
-default off for new/missing settings.
+Steam Controller (2026)**. The Steam Controller mapper, trackpad haptics,
+trigger haptics and PCM bridge are separate switches. All default off for
+new/missing settings.
 
 The launcher does **not** currently provide an SDL version selector or a
 side-by-side experimental SDL 3.6.0 package for this feature. The bundled

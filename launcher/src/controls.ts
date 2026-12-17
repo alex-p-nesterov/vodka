@@ -172,6 +172,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'steamTriggerHaptics',
+    label: 'Steam Controller Trigger Haptics',
+    description: 'Map the game’s separate left/right trigger-rumble channels to the matching grip haptic actuators. Experimental; this is not adaptive-trigger resistance.',
+    control: 'toggle',
+  },
+  {
     key: 'steamHapticIntensity',
     label: 'Trackpad Haptic Intensity',
     description: 'Relative to the current effect level. 0% is unchanged; positive values increase strength.',
@@ -703,7 +709,7 @@ export const stickFields: string[] = [
 ]
 
 export const steamControllerFields: string[] = [
-  'steamController', 'steamHaptics', 'steamHapticIntensity', 'steamPcmBridge', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
+  'steamController', 'steamHaptics', 'steamTriggerHaptics', 'steamHapticIntensity', 'steamPcmBridge', 'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
   'steamRightEnabled', 'steamRightSensitivity', 'steamGyroEnabled', 'steamGyroSensitivity', 'steamGyroDeadzone',
   'steamGyroInvertX', 'steamGyroInvertY', 'steamGyroRightPad', 'steamGyroRightStick',
   'steamPaddleLeftTop', 'steamPaddleLeftBottom', 'steamPaddleRightTop', 'steamPaddleRightBottom',

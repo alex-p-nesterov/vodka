@@ -70,6 +70,7 @@ export interface LaunchOptions {
   dsHaptics: boolean
   steamController: boolean
   steamHaptics: boolean
+  steamTriggerHaptics: boolean
   steamHapticIntensity: number
   steamGripRumble: boolean
   steamGripRumbleIntensity: number

@@ -98,6 +98,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_LIGHTBAR",
     "LARP_STEAM_CONTROLLER",
     "LARP_STEAM_HAPTICS",
+    "LARP_STEAM_TRIGGER_HAPTICS",
     "LARP_STEAM_HAPTIC_INTENSITY",
     "LARP_STEAM_GRIP_RUMBLE",
     "LARP_STEAM_GRIP_RUMBLE_INTENSITY",
@@ -496,6 +497,7 @@ pub(super) fn build(
     child
         .env("LARP_STEAM_CONTROLLER", if launch.steam_controller { "1" } else { "0" })
         .env("LARP_STEAM_HAPTICS", if launch.steam_haptics { "1" } else { "0" })
+        .env("LARP_STEAM_TRIGGER_HAPTICS", if launch.steam_trigger_haptics && launch.steam_controller { "1" } else { "0" })
         .env("LARP_STEAM_HAPTIC_INTENSITY", launch.steam_haptic_intensity.clamp(-10, 100).to_string())
         .env("LARP_STEAM_GRIP_RUMBLE", if launch.steam_grip_rumble { "1" } else { "0" })
         .env("LARP_STEAM_GRIP_RUMBLE_INTENSITY", launch.steam_grip_rumble_intensity.clamp(0, 200).to_string())

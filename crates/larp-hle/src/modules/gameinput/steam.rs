@@ -6,7 +6,7 @@
 //! events into the narrowly allowlisted Triton pad-tick output report.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -35,6 +35,33 @@ static PCM_BRIDGE_REQUESTED: std::sync::LazyLock<bool> = std::sync::LazyLock::ne
 });
 static PCM_CONSUMER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PCM_INPUT: Mutex<VecDeque<[f32; 2]>> = Mutex::new(VecDeque::new());
+
+/// Latest GameInput SetRumble L2/R2 levels. They are independent of whether a
+/// PlayStation controller is currently connected; Triton can consume them too.
+static TRIGGER_RUMBLE_LEVELS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+
+fn normalized_trigger_level(level: f32) -> f32 {
+    if level.is_finite() { level.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+pub(super) fn set_trigger_rumble_levels(left: f32, right: f32) {
+    TRIGGER_RUMBLE_LEVELS[0].store(normalized_trigger_level(left).to_bits(), Ordering::Release);
+    TRIGGER_RUMBLE_LEVELS[1].store(normalized_trigger_level(right).to_bits(), Ordering::Release);
+}
+
+pub(super) fn clear_trigger_rumble_levels() {
+    set_trigger_rumble_levels(0.0, 0.0);
+}
+
+pub(super) fn trigger_rumble_levels() -> [f32; 2] {
+    if !super::Feedback::current().enabled() {
+        return [0.0; 2];
+    }
+    [
+        f32::from_bits(TRIGGER_RUMBLE_LEVELS[0].load(Ordering::Acquire)),
+        f32::from_bits(TRIGGER_RUMBLE_LEVELS[1].load(Ordering::Acquire)),
+    ]
+}
 
 pub(super) fn pcm_bridge_requested() -> bool {
     enabled() && *PCM_BRIDGE_REQUESTED
@@ -78,6 +105,12 @@ pub(super) fn clear_pcm_samples() {
 
 pub(super) fn enabled() -> bool {
     env_bool("LARP_STEAM_CONTROLLER", false)
+}
+
+/// The title advertises GameInput's independent L2/R2 rumble channels when
+/// this opt-in route can consume them, even if DualSense hooks are disabled.
+pub(super) fn trigger_haptics_requested() -> bool {
+    enabled() && env_bool("LARP_STEAM_TRIGGER_HAPTICS", false)
 }
 
 /// Match only the first-stage USB/Puck Triton devices. Bluetooth remains
@@ -156,6 +189,7 @@ pub(super) struct Settings {
     pub haptic_report: HapticReportKind,
     pub haptic_script_id: u8,
     pub pcm_bridge_enabled: bool,
+    trigger_haptics_enabled: bool,
     gyro_enabled: bool,
     gyro_sensitivity: f32,
     gyro_deadzone: f32,
@@ -196,6 +230,7 @@ impl Settings {
             haptic_report: HapticReportKind::from_env(),
             haptic_script_id: env_string("LARP_STEAM_HAPTIC_SCRIPT").and_then(|v| v.trim().parse::<u8>().ok()).filter(|v| (1..=16).contains(v)).unwrap_or(3),
             pcm_bridge_enabled: *PCM_BRIDGE_REQUESTED,
+            trigger_haptics_enabled: env_bool("LARP_STEAM_TRIGGER_HAPTICS", false),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
             gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 1.0, 0.05, 5.0),
             gyro_deadzone: env_float("LARP_STEAM_GYRO_DEADZONE", 0.025, 0.0, 0.5),
@@ -231,6 +266,12 @@ impl Settings {
 
     pub fn pcm_bridge_enabled(&self) -> bool {
         self.enabled && self.pcm_bridge_enabled
+    }
+
+    /// GameInput's independent L2/R2 rumble channels become local grip-side tones.
+    /// This is a haptic emulation, not adaptive-trigger resistance.
+    pub fn trigger_haptics_enabled(&self) -> bool {
+        self.enabled && self.trigger_haptics_enabled
     }
 
     /// SDL's low/high rumble channels map to Triton's left/right 0x80 lanes.
@@ -746,6 +787,7 @@ mod tests {
             haptic_report: HapticReportKind::Command,
             haptic_script_id: 3,
             pcm_bridge_enabled: false,
+            trigger_haptics_enabled: false,
             paddles: [PaddleAction::None; 4],
         }
     }
@@ -760,6 +802,25 @@ mod tests {
             left_click: click,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn trigger_rumble_levels_are_sanitized_and_clamped_independently() {
+        assert_eq!(normalized_trigger_level(0.25), 0.25);
+        assert_eq!(normalized_trigger_level(0.75), 0.75);
+        assert_eq!(normalized_trigger_level(f32::NAN), 0.0);
+        assert_eq!(normalized_trigger_level(f32::INFINITY), 0.0);
+        assert_eq!(normalized_trigger_level(-1.0), 0.0);
+        assert_eq!(normalized_trigger_level(2.0), 1.0);
+    }
+
+    #[test]
+    fn trigger_haptics_setting_requires_the_steam_mapper() {
+        let mut s = settings();
+        s.trigger_haptics_enabled = true;
+        assert!(s.trigger_haptics_enabled());
+        s.enabled = false;
+        assert!(!s.trigger_haptics_enabled());
     }
 
     #[test]

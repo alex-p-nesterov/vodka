@@ -18,11 +18,12 @@ For setup and user-facing behavior, see
 | Steam Controller input | VID/PID matching, touchpads, D-pad/analog mapping, gyro gates and four paddles | Mapper unit tests | Input operation on USB/Puck was reported in earlier project testing; not re-run during this documentation pass |
 | General rumble (`0x80`) | Existing `SDL_RumbleGamepad` low/high path; Steam-specific scaling | Software path and settings/conversion tests | Exact physical actuator routing is unverified |
 | Trackpad effects (`0x82`) | Semantic click/tick generation, typed report encoding, optional output transport and intensity | Event and report tests | Not verified on USB/Puck |
-| Alternate trackpad reports (`0x81`, `0x83`–`0x85`) | Typed diagnostic encoders; `0x82` remains normal default | Encoder tests | No physical confirmation |
+| Trigger rumble emulation (`0x83`) | Independent GameInput L2/R2 capture, left/right grip-tone routing, bounded renewal and finite release | Channel sanitization, encoder and renewal-cadence tests | Experimental; not verified on USB/Puck |
+| Alternate trackpad reports (`0x81`, `0x84`, `0x85`) | Typed diagnostic encoders; `0x82` remains normal default; `0x83` is used by the separate grip-tone route | Encoder tests | No physical confirmation |
 | PCM bridge (`0x86`/`0x88`) | Opt-in PadHaptics capture, bounded queues, USB s16/Puck μ-law encoding, arm/disarm state machine and monotonic pacing | Configuration, packet, downsampling and μ-law tests | Experimental; not verified on USB/Puck |
 | SDL 3.6.0+ compatibility | Optional short-effect and Capsense API bindings | Unit/compile coverage | No managed or bundled 3.6.0 runtime is selected by this branch |
 
-## The three output paths are different
+## The output paths are different
 
 ### 1. General rumble: SDL `0x80`
 
@@ -45,15 +46,42 @@ bounded gain values.
 The launcher exposes a global Trackpad Haptics switch and relative intensity
 selector. Haptics default to **off** for new configurations and for older
 configurations missing the setting. A previously stored explicit value is
-preserved. Alternate report encoders (`0x81`, `0x83`, `0x84`, `0x85`)
-are diagnostic environment options, not normal launcher controls.
+preserved. Alternate report encoders (`0x81`, `0x84`, `0x85`)
+are diagnostic environment options, not normal launcher controls. Report
+`0x83` is used separately for the optional trigger-to-grip tone route.
 
 At SDL 3.6.0+ with `SDL_SendGamepadEffect` available, short reports are sent
 through SDL's gamepad handle. With the bundled SDL 3.4.20 path, the code uses
 an optional second HIDAPI output handle. Failures are isolated from input;
 the raw handle is retained after a write error and later events retry.
 
-### 3. Game PadHaptics PCM: `0x86`/`0x88`
+### 3. Trigger rumble emulation: `0x83`
+
+GameInput's SetRumble vtable slot carries four scalar levels. VODKA keeps
+`low/high` on the existing SDL rumble path and now stores `left_trigger` and
+`right_trigger` separately, regardless of PlayStation-controller presence.
+When **Steam Controller Trigger Haptics** is enabled, those trigger channels
+map to tone reports addressed to the left/right grip actuators.
+
+The 10-byte `0x83` tone report uses side 3 for the left grip and side 4 for
+the right grip, a gain derived from the scalar level (-23..0 dB), a 185 Hz
+carrier and a 250 ms duration. The SDL thread renews active tones every 150 ms
+and may update a changed level after a 30 ms minimum gap. A zero channel stops
+renewal; because the command is finite, the release tail is at most 250 ms.
+A failed write is retried at the same bounded cadence. The two sides are
+independent.
+
+This does not create adaptive resistance, does not move trigger travel and
+does not use a dedicated motor inside each trigger. It emulates game trigger
+feedback through the matching grip-side haptic actuator. The side values and
+tone report shape follow community reverse-engineered implementation
+[FlexInput](https://github.com/x-iso/FlexInput/blob/main/crates/devices/src/steam_haptics.rs),
+not an official Valve application specification.
+
+The launcher switch is opt-in and defaults off. No physical USB/Puck validation
+has been recorded, so this path remains experimental.
+
+### 4. Game PadHaptics PCM: `0x86`/`0x88`
 
 The PCM bridge copies the game's software `PadHaptics` mixer submix. It does
 not read samples from a physical DualSense device. The opt-in bridge sends
@@ -150,6 +178,14 @@ separately; success on one transport is not evidence for the other.
 - [ ] Record which of the four physical motors respond to each lane.
 - [ ] Test intensity scaling and concurrent trackpad effects.
 - [ ] Confirm stop latency and reconnect behavior.
+
+### Trigger rumble
+
+- [ ] Test left-trigger-only and right-trigger-only reports independently.
+- [ ] Confirm side 3 and side 4 drive the intended left/right grip actuators.
+- [ ] Test level changes, sustained renewal, zero/release tail and rapid retrigger.
+- [ ] Check interaction with general rumble, trackpad haptics and the PCM bridge.
+- [ ] Repeat separately on USB and Puck/Nereid; record firmware and report bytes.
 
 ### PCM
 

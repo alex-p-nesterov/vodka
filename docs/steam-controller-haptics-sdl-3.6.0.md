@@ -18,7 +18,7 @@ The current feature branch includes:
 4. A raw HIDAPI fallback for short reports on the bundled SDL 3.4.20 path.
 5. An independent raw-HID PCM bridge using reports `0x86` and `0x88`.
 6. A separate bounded PadHaptics sample queue and monotonic packet scheduler.
-7. Launcher switches for the mapper, trackpad haptics and PCM Bridge.
+7. Launcher switches for the mapper, trackpad haptics, trigger haptics and PCM Bridge.
 
 The current working branch is
 [`feature/dualsense-steam-pcm-bridge`](https://github.com/alex-p-nesterov/vodka/tree/feature/dualsense-steam-pcm-bridge).
@@ -64,15 +64,26 @@ The default short effect is report `0x82` (trackpad tick/click). On SDL
 VODKA passes its typed report buffer to SDL. On SDL 3.4.x it uses a separate
 HIDAPI output handle.
 
-The code also has diagnostic encoders for reports `0x81`, `0x83`, `0x84`
-and `0x85`. The normal launcher experience does not select those alternate
-formats. Their existence and successful software encoding do not establish
+The code also has diagnostic encoders for reports `0x81`, `0x84` and
+`0x85`. Report `0x83` is used separately for the optional trigger-to-grip
+tone route and is not a default trackpad format. The normal launcher
+experience does not select the other alternate formats. Their existence and successful software encoding do not establish
 physical effect support.
 
 Trackpad haptics default off in new/missing launcher settings. Users can
 enable **Steam Controller Trackpad Haptics** explicitly. Existing saved
 `true` settings remain preserved. A successful SDL call or HID write is not
 evidence that a physical trackpad actuator moved.
+
+The separate **Steam Controller Trigger Haptics** switch is also opt-in and
+defaults off. It bypasses the SDL short-effect API and writes the typed
+10-byte `0x83` tone report through the raw HIDAPI handle on both SDL paths.
+For GameInput's independent L2/R2 channels it selects grip sides 3 (left) and
+4 (right), maps level to -23..0 dB, and renews a 185 Hz/250 ms tone every
+150 ms. Zero stops renewal; the firmware tone expires within its finite
+duration. This is grip-actuator emulation, not adaptive-trigger resistance.
+The protocol details follow community reverse engineering and have not been
+physically validated on USB/Puck.
 
 ## PCM is separate from SDL 3.6.0 short effects
 
