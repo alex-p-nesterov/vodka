@@ -945,15 +945,15 @@ fn state_down(state: PadState) -> u32 {
         | u32::from(state.right_trigger >= 0.5) << 17
 }
 
-fn raw_button_is_forwarded(button: c_int, steam_mapper_enabled: bool) -> bool {
-    button != SDL_GAMEPAD_BUTTON_TOUCHPAD || !steam_mapper_enabled
+fn raw_button_is_forwarded(button: c_int, steam_left_mapper_enabled: bool) -> bool {
+    button != SDL_GAMEPAD_BUTTON_TOUCHPAD || !steam_left_mapper_enabled
 }
 
 impl Raw {
     fn read(api: &Api, gamepad: Gamepad, steam_mapper_enabled: bool) -> Raw {
-        // SAFETY: an open gamepad and SDL's button and axis numbers. With the
-        // opt-in Steam mapper enabled, TOUCHPAD (20) is consumed separately as
-        // left-pad click; otherwise it retains its ordinary VIEW mapping.
+        // SAFETY: an open gamepad and SDL's button and axis numbers. When the
+        // left-pad mapper is active, TOUCHPAD (20) is consumed as its click;
+        // otherwise it retains its ordinary VIEW mapping.
         unsafe {
             Raw {
                 buttons: buttons_from(|button| {
@@ -1109,7 +1109,9 @@ impl Thread<'_> {
             let is_steam = super::steam::is_device(vendor, product);
             tracing::info!(slot, is_playstation, is_steam, vendor = format_args!("{vendor:#06x}"), product = format_args!("{product:#06x}"), "host pads: connected: {name}");
             let steam_mapper_enabled = is_steam && self.steam_settings.enabled;
-            let raw = Raw::read(&self.api, gamepad, steam_mapper_enabled);
+            let steam_left_mapper_enabled = steam_mapper_enabled
+                && self.steam_settings.left_touchpad_mapper_enabled();
+            let raw = Raw::read(&self.api, gamepad, steam_left_mapper_enabled);
             let state = raw.state();
             let haptics = if is_steam
                 && (self.steam_settings.haptics_enabled()
@@ -1196,7 +1198,9 @@ impl Thread<'_> {
             let Some(pad) = pad else {
                 continue;
             };
-            let raw = Raw::read(&self.api, pad.gamepad, pad.steam.is_some());
+            let steam_left_mapper_enabled = pad.steam.as_ref()
+                .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
+            let raw = Raw::read(&self.api, pad.gamepad, steam_left_mapper_enabled);
             let mut state = raw.state();
             let mut down = raw.down();
             if let Some(steam) = &mut pad.steam {
@@ -1486,8 +1490,12 @@ mod tests {
     }
 
     #[test]
-    fn steam_touchpad_click_is_consumed_only_when_extended_mapper_is_enabled() {
+    fn steam_touchpad_click_is_consumed_only_when_left_mapper_is_enabled() {
+        // Mapper disabled, or mapper enabled with left touchpad disabled:
+        // preserve SDL's normal View mapping.
         assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, false));
+        assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, false));
+        // Only the active left-pad mapper consumes the physical click.
         assert!(!raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, true));
         assert!(raw_button_is_forwarded(4, true));
     }
