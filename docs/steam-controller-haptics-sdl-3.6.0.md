@@ -1,155 +1,141 @@
-# Steam Controller haptics — SDL 3.6.0 integration boundary
+# Steam Controller (2026): SDL 3.6.0 compatibility and validation boundary
 
-This document records the software integration boundary for the Steam Controller
-(Triton) work. SDL 3.4.x remains the default runtime; SDL 3.6 runtime selection
-is still gated on a verified binary and checksum. The feature branch now also
-contains experimental PCM streaming and a DualSense PadHaptics bridge.
+**Status updated: 2026-12-17**  
+Implementation branch: `feature/dualsense-steam-pcm-bridge`
 
-## Branch and scope
+This document describes the optional SDL 3.6.0+ compatibility path in the
+current Triton implementation. It is not a statement that VODKA bundles SDL
+3.6.0. The managed/default runtime remains SDL 3.4.20.
 
-Working branch: `feature/steam-haptics-sdl-3.6.0`.
+## Current branch and scope
 
-The branch is based on
-`feature/steam-haptics-intensity-dualsense-analysis`, which already contains
-the earlier `feature/steam-haptics-strength` work. Do not open or merge a PR
-against `release`, `main`, or any upstream repository until the owner has
-validated the build on physical hardware.
+The current feature branch includes:
 
-Included scope:
+1. The existing SDL 3.4.20 gamepad input path and MISC3–MISC6 touch fallback.
+2. Optional SDL 3.6.0+ bindings for Capsense and `SDL_SendGamepadEffect`.
+3. Version-gated routing of supported short Triton haptic reports
+   (`0x81`–`0x85`) through SDL's open gamepad handle.
+4. A raw HIDAPI fallback for short reports on the bundled SDL 3.4.20 path.
+5. An independent raw-HID PCM bridge using reports `0x86` and `0x88`.
+6. A separate bounded PadHaptics sample queue and monotonic packet scheduler.
+7. Launcher switches for the mapper, trackpad haptics and PCM Bridge.
 
-1. Keep the existing SDL 3.4.x + raw HIDAPI fallback operational.
-2. Route Triton short haptic reports through SDL's own gamepad handle when
-   running a build that contains SDL PR #16398.
-3. Use SDL 3.6.0 capacitive-sensing exports for left/right stick and grip
-   touch. In SDL 3.6.0, MISC3/MISC4 are left/right trigger-click buttons, so
-   they must no longer be interpreted as stick touch.
-4. Preserve old-config compatibility and keep the experimental SDL runtime
-   opt-in.
-5. Add Grip Rumble controls, accelerometer shake input, and diagnostic
-   0x81/0x83/0x84/0x85 output reports without requiring SDL 3.6.0.
-6. Add an opt-in DualSense PadHaptics-to-Triton internal-motor PCM bridge using
-   0x86/0x88 and monotonic transport-rate pacing; do not read 0x44 from the
-   secondary HID handle. Keep the bridge experimental and disabled by default.
+The current working branch is
+[`feature/dualsense-steam-pcm-bridge`](https://github.com/alex-p-nesterov/vodka/tree/feature/dualsense-steam-pcm-bridge).
+Older branch names and earlier branch ancestry are historical and are not the
+current development target.
 
-## SDL pin and release status
+## SDL version and integrity
 
-SDL PR [#16398](https://github.com/libsdl-org/SDL/pull/16398) was merged on
-2026-11-07 as merge commit
-[`bc0cbbdd98f18730cce4cf2a26591a89d15ddebf`](https://github.com/libsdl-org/SDL/commit/bc0cbbdd98f18730cce4cf2a26591a89d15ddebf).
+The current managed runtime package is SDL 3.4.20. This branch does not
+replace its DLL, change its SHA-256 pin or add a managed SDL 3.6.0 package.
 
-The PR is associated with SDL milestone 3.6.0. A stable
-`release-3.6.0` tag/release was not available when this integration was
-prepared. Do not fabricate a release URL, binary checksum, or claim that a
-development build is an official stable SDL 3.6.0 package.
+SDL PR [#16398](https://github.com/libsdl-org/SDL/pull/16398) was merged to
+SDL development and provides the Triton short-report and trigger-click/
+Capsense changes targeted by the optional code path. Runtime detection checks
+both the reported SDL version (at least 3.6.0) and the
+`SDL_SendGamepadEffect` export before enabling short-report transport via
+SDL. The optional Capsense exports are checked separately.
 
-For a reproducible local test build, use the exact merge commit above rather
-than tracking the moving `main` branch. Build the Windows x64 shared SDL
-library from that source and record the resulting `SDL3.dll` SHA-256 in the
-hardware-validation report. The existing stable `sdl` package (3.4.20)
-must remain untouched.
+Do not infer that every custom or locally built DLL contains the required
+changes. Before testing a custom runtime, record its source revision, build
+provenance, version and SHA-256. Do not weaken the launcher's existing runtime
+hash verification or overwrite the managed SDL 3.4.20 package.
 
-## Runtime selection gate
+## Input mapping differences
 
-The launcher currently verifies runtime files against compile-time SHA-256
-pins. An experimental DLL cannot safely be offered as a downloadable or
-importable managed package until its exact binary and checksum are known.
-Do not weaken the existing verification to accept an arbitrary DLL.
+| Signal | SDL 3.4.x fallback | SDL 3.6.0+ path |
+|---|---|---|
+| Left-stick touch | MISC3 | Capsense left stick |
+| Right-stick touch | MISC4 | Capsense right stick |
+| Left-grip touch | MISC6 | Capsense left grip |
+| Right-grip touch | MISC5 | Capsense right grip |
+| Left trigger click | Not exposed through this newer mapping | MISC3 |
+| Right trigger click | Not exposed through this newer mapping | MISC4 |
 
-Until an official SDL 3.6.0 Windows x64 asset is published, or a project-owned
-binary is built, reviewed and pinned:
+This distinction prevents the newer trigger-click buttons from being
+misinterpreted as stick-touch gyro gates. When SDL reports the newer mapping
+but the Capsense exports are unavailable, contact reads fail closed.
 
-- keep SDL 3.4.20 as the only managed/default SDL package;
-- use a separate test installation directory for the locally built DLL;
-- do not overwrite the stable root `SDL3.dll`;
-- do not silently change the launch path;
-- record the exact DLL version and SHA-256 in logs/test notes.
+## Short Triton haptics
 
-The runtime manager's side-by-side package and selector can be completed once
-the binary provenance and hash are available. This is a deliberate integrity
-gate, not a reason to bypass runtime verification.
+The default short effect is report `0x82` (trackpad tick/click). On SDL
+3.6.0+, when the runtime version and `SDL_SendGamepadEffect` checks pass,
+VODKA passes its typed report buffer to SDL. On SDL 3.4.x it uses a separate
+HIDAPI output handle.
 
+The code also has diagnostic encoders for reports `0x81`, `0x83`, `0x84`
+and `0x85`. The normal launcher experience does not select those alternate
+formats. Their existence and successful software encoding do not establish
+physical effect support.
 
-## CI verification snapshot — 2026-12-16
+Trackpad haptics default off in new/missing launcher settings. Users can
+enable **Steam Controller Trackpad Haptics** explicitly. Existing saved
+`true` settings remain preserved. A successful SDL call or HID write is not
+evidence that a physical trackpad actuator moved.
 
-Workflow [#70](https://github.com/alex-p-nesterov/vodka/actions/runs/49846729323)
-ran against commit `a6af30bc0d607cb661555627b324698e65acfaf0` on
-`feature/steam-haptics-sdl-3.6.0` and completed with **failure**.
+## PCM is separate from SDL 3.6.0 short effects
 
-The independent HLE input-mapper step passed. Packaging, launcher setup,
-offline issue-attachment handling and pnpm setup also passed. The combined
-runtime/launcher step failed in two `larp-gpu` NGX compatibility tests:
+The PCM bridge does not use `SDL_SendGamepadEffect`. SDL PR #16398 does not
+add reports `0x86` or `0x88`; VODKA writes those through the raw HIDAPI
+output handle on both runtime paths.
 
-- `dlss::nr::runtime::tests::missing_or_tampered_compatibility_gives_f10_guidance`
-- `dlss::nr::runtime::tests::ordinary_local_model_is_pinned_and_still_requires_a_signature`
+The PCM output selects target 2 (both internal/grip actuators), mode 0 for
+USB and mode 8 for Puck/Nereid. USB uses 8 kHz signed 16-bit stereo; Puck
+uses 8 kHz G.711 μ-law. Reports are fixed 64-byte `0x88` packets. The
+scheduler uses monotonic timing and does not read `0x44` through the extra
+handle, avoiding competition with SDL's input reader.
 
-The logged failures concern NGX model-folder/hash compatibility and Windows
-runner paths. They are outside the Steam Controller mapper, but they remain
-real failures in the required full workflow. Do not mark CI as passing until
-they are resolved and a new full Windows run is green.
+The protocol details are reverse-engineered/community documented, not an
+official Valve application API. There is no physical USB/Puck PCM validation
+recorded in this branch.
 
-This CI result is separate from the outstanding physical USB/Puck validation
-below. No controller hardware result is implied by the workflow.
+## CI snapshot
 
-## Hardware validation — required before release consideration
+At the time this note was prepared, the last completed full Windows workflow
+for the implementation commit
+[`ff3e355`](https://github.com/alex-p-nesterov/vodka/commit/ff3e355ee7b1dee3574c4e1825c5bcc233abf2e7)
+failed in two unrelated `larp-gpu` DLSS-NR runtime tests. The independent HLE
+input-mapper test step passed in that run. A later run for the subsequent
+launcher-default fix was still in progress at the time of this documentation
+update:
 
-All items below require the owner's physical Steam Controller hardware.
-Software API success or a successful HID write is not proof that a motor
-responded.
+- [Windows checks #50001012150](https://github.com/alex-p-nesterov/vodka/actions/runs/50001012150)
 
-### USB / wired
+This is not a green CI result. Re-check the latest Actions run after any push;
+the docs-only commit may start another workflow.
 
-- [ ] Confirm controller PID and selected SDL version in logs.
-- [ ] Confirm left/right trackpad click and tick are felt on the intended pad.
-- [ ] Confirm the 0x82 report is accepted through SDL_SendGamepadEffect.
-- [ ] Confirm the 0x81/0x83/0x84/0x85 diagnostic modes each produce the intended
-      trackpad effect and that switching back to command restores 0x82.
-- [ ] Confirm Grip Rumble enable and intensity do not change trackpad haptics.
-- [ ] Confirm left/right stick and grip touch gates activate gyro independently.
-- [ ] Confirm the accelerometer shake action is quiet at rest and triggers only
-      on deliberate movement.
-- [ ] Enable the PCM bridge and confirm 0x86 configures INT_BOTH in mode 0,
-      0x88 respects a nominal 1.875 ms minimum packet interval without catch-up bursts,
-      and only the internal motors respond.
-- [ ] Confirm PCM stops after the idle hangover, mute, disconnect and process exit.
-- [ ] Confirm the right trigger click does not activate gyro.
-- [ ] Confirm reconnect does not leave a motor active.
+## Hardware validation checklist
 
-### Puck receiver
+All items require the actual 2026 Steam Controller. Test USB and Puck
+separately.
 
-- [ ] Repeat the input, grip-rumble and haptics checks on the Puck.
-- [ ] Confirm the correct device collection is used.
-- [ ] Confirm short haptic reports reach the intended trackpad.
-- [ ] Confirm PCM configures INT_BOTH in mode 8 (8 kHz G.711 mu-law).
-- [ ] Confirm 0x88 respects a nominal 3.875 ms minimum packet interval and
-      packets reach the internal motors without audible gaps or stale playback.
-- [ ] Confirm reconnect and stop behavior.
+### USB
+
+- [ ] Confirm PID `0x1302`, SDL version and output-handle/SDL-effect path.
+- [ ] Confirm left/right `0x82` click and tick effects physically.
+- [ ] Test alternate short reports only at conservative levels.
+- [ ] Test low/high `0x80` rumble channels and record which motors respond.
+- [ ] Enable PCM and validate `0x86` mode 0, target 2 and `0x88` layout.
+- [ ] Measure PCM packet spacing, latency, silence and stop behavior.
+- [ ] Test write failure, idle timeout, hot-plug and process exit.
+
+### Puck / Nereid
+
+- [ ] Confirm PID `0x1304` or `0x1305`.
+- [ ] Repeat trackpad and general-rumble observations.
+- [ ] Validate PCM mode 8 and G.711 μ-law samples/padding.
+- [ ] Measure the nominal 3.875 ms packet interval and actual jitter.
+- [ ] Test reconnect, failed writes and clean disarm.
 
 ### Regression
 
-- [ ] SDL 3.4.20 continues to use raw HIDAPI for short Triton haptic reports.
-- [ ] XInput and DualSense input remain unchanged.
-- [ ] Existing Steam Controller mapping and intensity settings remain intact.
-- [ ] PCM bridge disabled by default and has no effect on non-Steam controllers.
-- [ ] Full Windows CI passes.
+- [ ] Confirm stick/grip touch, trigger-click separation, touchpads, paddles
+      and gyro work on both runtime paths.
+- [ ] Confirm XInput and DualSense paths are unchanged.
+- [ ] Run full Windows CI successfully.
+- [ ] Record hardware revision, firmware, transport, SDL version/hash,
+      report bytes and physical actuator observations.
 
-## Implemented without SDL 3.6.0
-
-The feature branch now includes the SDL 3.4.x MISC3/MISC4/MISC5/MISC6 fallback
-for left/right stick touch and left/right grip touch, optional gyro gates for
-those inputs, accelerometer sensor sampling and a configurable shake action.
-The launcher exposes Grip Rumble enable/intensity settings; the runtime scales
-the existing SDL low/high rumble request for Steam Controller pads only.
-
-The finite haptics writer can encode output reports 0x81, 0x83, 0x84 and 0x85
-as well as the existing 0x82 command. The default remains 0x82. Alternate
-reports are selected only through diagnostic environment variables and remain
-unverified on physical hardware.
-
-## Still not implemented
-
-- Physical validation of the 0x86/0x88 PCM bridge, transport pacing and output
-  quality on USB and Puck. The current writer is synchronous and experimental.
-- PCM routing currently targets the internal grip motors; per-trackpad PCM and
-  Bluetooth PCM are not implemented.
-- Physical grip motor calibration and validation of all newly added effects.
-- Any PR or merge to release/main/upstream before owner hardware validation.
+Until these checks are complete, keep all Steam Controller output paths
+experimental and do not claim four-motor haptics support.
