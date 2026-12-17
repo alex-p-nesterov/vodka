@@ -205,7 +205,8 @@ impl Settings {
     }
 
     pub fn haptics_enabled(&self) -> bool {
-        self.enabled && self.haptics_enabled && self.left_haptics_enabled
+        self.enabled && self.haptics_enabled
+            && (self.left_haptics_enabled || self.right_haptics_enabled)
     }
 
     pub fn accelerometer_enabled(&self) -> bool {
