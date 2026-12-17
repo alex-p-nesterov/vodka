@@ -1491,9 +1491,8 @@ mod tests {
 
     #[test]
     fn steam_touchpad_click_is_consumed_only_when_left_mapper_is_enabled() {
-        // Mapper disabled, or mapper enabled with left touchpad disabled:
-        // preserve SDL's normal View mapping.
-        assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, false));
+        // The helper receives the effective gate (mapper enabled AND left
+        // touchpad enabled), so a false gate preserves SDL's normal View map.
         assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, false));
         // Only the active left-pad mapper consumes the physical click.
         assert!(!raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, true));
