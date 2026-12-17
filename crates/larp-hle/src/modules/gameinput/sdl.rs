@@ -1909,4 +1909,51 @@ mod tests {
         assert_eq!(buttons_from(|b| matches!(b, 5 | 15..=19 | 21..=25)), 0);
         assert_eq!(buttons_from(|b| b == 0 || b == 6 || b == 20), A | MENU | VIEW);
     }
+    #[test]
+    fn steam_trigger_source_maps_vibration_and_does_not_fake_resistance() {
+        let mut vibration = [0u8; 11];
+        vibration[0] = 0x26;
+        vibration[1] = 0b10; // zone 1 active
+        vibration[3..7].copy_from_slice(&(6u32 << 3).to_le_bytes()); // amplitude 7/8
+        assert!((steam_trigger_level(vibration, 0.2) - 0.875).abs() < 1e-6);
+        assert_eq!(steam_trigger_level([0; 11], 0.35), 0.35);
+
+        let mut resistance = [0u8; 11];
+        resistance[0] = 0x21;
+        assert_eq!(steam_trigger_level(resistance, 0.9), 0.0);
+        let mut released = [0u8; 11];
+        released[0] = 0x05;
+        assert_eq!(steam_trigger_level(released, 0.9), 0.0);
+    }
+
+    #[test]
+    fn steam_pcm_soft_limiter_is_finite_bounded_and_linear_below_knee() {
+        assert_eq!(soft_clip_pcm(f32::NAN), 0.0);
+        assert_eq!(soft_clip_pcm(f32::INFINITY), 0.0);
+        assert_eq!(soft_clip_pcm(0.5), 0.5);
+        assert_eq!(soft_clip_pcm(-0.5), -0.5);
+        assert!(soft_clip_pcm(4.0) <= 1.0);
+        assert!(soft_clip_pcm(-4.0) >= -1.0);
+        assert!(soft_clip_pcm(4.0) > 0.99);
+        assert!(soft_clip_pcm(-4.0) < -0.99);
+    }
+
+    #[test]
+    fn steam_pcm_fir_is_unity_gain_and_keeps_state_across_callbacks() {
+        let sum: f32 = TRITON_PCM_FIR.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-5);
+
+        let mut pcm = TritonPcmState::new(false);
+        pcm.gain = 1.0;
+        pcm.ingest(&[[0.25, -0.25]; 3]);
+        assert!(pcm.pending.is_empty());
+        assert_eq!(pcm.input_count, 3);
+        pcm.ingest(&[[0.25, -0.25]; 3]);
+        assert_eq!(pcm.pending.len(), 1);
+        assert_eq!(pcm.input_count, 0);
+        pcm.reset_filter();
+        assert_eq!(pcm.input_count, 0);
+        assert_eq!(pcm.history, [[0.0; 2]; 48]);
+    }
+
 }

@@ -194,13 +194,13 @@ The same raw samples are fanned out to two consumers:
   directly. It does not receive the gain already applied by the DualSense
   player.
 
-The Steam consumer now applies its own configurable gain (`LARP_STEAM_PCM_GAIN_DB`,
-default +6 dB, clamped to -12..+18 dB), a persistent 48-tap Hamming-windowed
-low-pass FIR before 6:1 decimation, and a soft-knee limiter before converting
-to signed 16-bit. Filter history persists across mixer callbacks and resets
-when the stream stops.
-3. sends 8 kHz stereo data in `0x88` packets;
-4. uses mode 0 (USB, s16) or mode 8 (Puck/Nereid, G.711 μ-law).
+Before packetization, the Steam consumer applies its own configurable gain
+(`LARP_STEAM_PCM_GAIN_DB`, default +6 dB, clamped to -12..+18 dB), a persistent
+48-tap Hamming-windowed low-pass FIR before 6:1 decimation, and a soft-knee
+limiter before converting to signed 16-bit. Filter history persists across
+mixer callbacks and resets when the stream stops. The PCM consumer then:
+1. sends 8 kHz stereo data in `0x88` packets;
+2. uses mode 0 (USB, s16) or mode 8 (Puck/Nereid, G.711 μ-law).
 
 The PCM configuration targets `INT_BOTH` through report `0x86`.
 The current six-sample average is a simple box/decimation filter. It is not a
