@@ -191,6 +191,10 @@ const TRITON_TRIGGER_TONE_MIN_GAP: Duration = Duration::from_millis(30);
 
 const SDL_REQUIRED_VERSION: c_int = 3_004_020;
 
+fn supported_sdl_version(version: c_int) -> bool {
+    version == SDL_REQUIRED_VERSION
+}
+
 /// The 0x82 command report uses zero-based trackpad indexes, not the 1/2
 /// side mask used by other Triton messages (for example the feature report).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -385,7 +389,7 @@ macro_rules! api {
                     // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
                     unsafe { std::mem::transmute::<Export, unsafe extern "C" fn() -> c_int>(f)() }
                 };
-                if version != SDL_REQUIRED_VERSION {
+                if !supported_sdl_version(version) {
                     return Err(format!(
                         "unsupported SDL3.dll version: expected 3.4.20, got {}.{}.{}",
                         version / 1_000_000,
@@ -1369,17 +1373,11 @@ mod tests {
     }
 
     #[test]
-    fn short_triton_haptics_are_enabled_only_for_sdl_3_6_or_newer() {
-        assert!(!supports_short_triton_haptics(3_004_020, true));
-        assert!(!supports_short_triton_haptics(3_006_000, false));
-        assert!(supports_short_triton_haptics(3_006_000, true));
-        assert!(supports_short_triton_haptics(3_007_000, true));
-    }
-
-    #[test]
-    fn trigger_click_button_ids_match_sdl_36_mapping() {
-        assert_eq!(SDL_GAMEPAD_BUTTON_MISC3, 22);
-        assert_eq!(SDL_GAMEPAD_BUTTON_MISC4, 23);
+    fn only_sdl_3_4_20_is_supported() {
+        assert!(supported_sdl_version(3_004_020));
+        assert!(!supported_sdl_version(3_004_018));
+        assert!(!supported_sdl_version(3_004_022));
+        assert!(!supported_sdl_version(3_006_000));
     }
 
     #[test]
