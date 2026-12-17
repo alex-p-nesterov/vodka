@@ -252,6 +252,41 @@ fn encode_trigger_haptic_report(side: u8, level: f32) -> Option<[u8; 10]> {
     ])
 }
 
+
+/// Convert the effective DualSense trigger program to a Steam grip amplitude.
+/// Native vibration (0x26) carries a ten-zone mask and packed 3-bit amplitudes;
+/// resistance/weapon modes are deliberately not faked as vibration.
+fn steam_trigger_level(effect: [u8; 11], fallback: f32) -> f32 {
+    match effect[0] {
+        0 => fallback,
+        0x05 => 0.0,
+        0x26 => {
+            let active = u16::from_le_bytes([effect[1], effect[2]]);
+            let packed = u32::from_le_bytes([effect[3], effect[4], effect[5], effect[6]]);
+            let mut maximum = 0u8;
+            for zone in 0..10 {
+                if active & (1 << zone) != 0 {
+                    let amplitude = (((packed >> (3 * zone)) & 7) as u8) + 1;
+                    maximum = maximum.max(amplitude);
+                }
+            }
+            f32::from(maximum) / 8.0
+        }
+        0x21 | 0x25 => {
+            static WARNED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!(
+                    mode = effect[0],
+                    "Steam Controller trigger haptics: native resistance effect is not representable as vibration; skipping"
+                );
+            }
+            0.0
+        }
+        _ => fallback,
+    }
+}
+
 fn trigger_haptic_due(previous: Option<(i8, Instant)>, gain_db: i8, now: Instant) -> bool {
     previous.is_none_or(|(last_gain, sent)| {
         let elapsed = now.saturating_duration_since(sent);
@@ -937,13 +972,39 @@ impl TritonTriggerHaptics {
 
 /// Experimental DualSense PadHaptics -> Triton internal-motor PCM sink.
 /// USB uses 8 kHz signed 16-bit; the Puck uses 8 kHz G.711 mu-law.
+const TRITON_PCM_DECIMATION: usize = 6;
+const TRITON_PCM_FIR: [f32; 48] = [-0.0009312890, -0.0006610567, -0.0002046823, 0.0005364452, 0.0015980219, 0.0028605729, 0.0039970062, 0.0044965334, 0.0037802087, 0.0013929368, -0.0027736785, -0.0082938323, -0.0141242653, -0.0186758636, -0.0200543343, -0.0164383708, -0.0065207665, 0.0100896409, 0.0326103120, 0.0590521832, 0.0864445134, 0.1112904032, 0.1301689312, 0.1403604305, 0.1403604305, 0.1301689312, 0.1112904032, 0.0864445134, 0.0590521832, 0.0326103120, 0.0100896409, -0.0065207665, -0.0164383708, -0.0200543343, -0.0186758636, -0.0141242653, -0.0082938323, -0.0027736785, 0.0013929368, 0.0037802087, 0.0044965334, 0.0039970062, 0.0028605729, 0.0015980219, 0.0005364452, -0.0002046823, -0.0006610567, -0.0009312890];
+
+fn steam_pcm_gain() -> f32 {
+    let db = std::env::var("LARP_STEAM_PCM_GAIN_DB")
+        .ok()
+        .and_then(|value| value.trim().parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+        .unwrap_or(6.0)
+        .clamp(-12.0, 18.0);
+    10.0f32.powf(db / 20.0)
+}
+
+fn soft_clip_pcm(sample: f32) -> f32 {
+    if !sample.is_finite() {
+        return 0.0;
+    }
+    let magnitude = sample.abs();
+    if magnitude <= 0.85 {
+        return sample;
+    }
+    let shaped = 0.85 + 0.15 * ((magnitude - 0.85) / 0.15).tanh();
+    sample.signum() * shaped.min(1.0)
+}
+
 struct TritonPcmState {
     mode: u8,
-    downsample: usize,
     frames_per_packet: usize,
     packet_period: Duration,
-    sums: [f32; 2],
-    decimation_count: usize,
+    history: [[f32; 2]; 48],
+    history_index: usize,
+    input_count: usize,
+    gain: f32,
     pending: VecDeque<[i16; 2]>,
     phase: TritonPcmPhase,
     last_content: Option<Instant>,
@@ -954,11 +1015,12 @@ impl TritonPcmState {
     fn new(puck: bool) -> Self {
         Self {
             mode: if puck { 8 } else { 0 },
-            downsample: 6,
             frames_per_packet: if puck { 31 } else { 15 },
             packet_period: if puck { Duration::from_micros(3_875) } else { Duration::from_micros(1_875) },
-            sums: [0.0; 2],
-            decimation_count: 0,
+            history: [[0.0; 2]; 48],
+            history_index: 0,
+            input_count: 0,
+            gain: steam_pcm_gain(),
             pending: VecDeque::with_capacity(320),
             phase: TritonPcmPhase::Disarmed,
             last_content: None,
@@ -969,17 +1031,25 @@ impl TritonPcmState {
     fn ingest(&mut self, frames: &[[f32; 2]]) {
         let now = Instant::now();
         for frame in frames {
-            self.sums[0] += frame[0];
-            self.sums[1] += frame[1];
-            self.decimation_count += 1;
-            if self.decimation_count < self.downsample {
+            self.history[self.history_index] = [
+                if frame[0].is_finite() { frame[0] } else { 0.0 },
+                if frame[1].is_finite() { frame[1] } else { 0.0 },
+            ];
+            self.history_index = (self.history_index + 1) % TRITON_PCM_FIR.len();
+            self.input_count += 1;
+            if self.input_count < TRITON_PCM_DECIMATION {
                 continue;
             }
-            let scale = 1.0 / self.downsample as f32;
-            let left = (self.sums[0] * scale).clamp(-1.0, 1.0);
-            let right = (self.sums[1] * scale).clamp(-1.0, 1.0);
-            self.sums = [0.0; 2];
-            self.decimation_count = 0;
+            self.input_count = 0;
+            let mut filtered = [0.0f32; 2];
+            for (tap, coefficient) in TRITON_PCM_FIR.iter().enumerate() {
+                let index = (self.history_index + TRITON_PCM_FIR.len() - 1 - tap)
+                    % TRITON_PCM_FIR.len();
+                filtered[0] += self.history[index][0] * coefficient;
+                filtered[1] += self.history[index][1] * coefficient;
+            }
+            let left = soft_clip_pcm(filtered[0] * self.gain);
+            let right = soft_clip_pcm(filtered[1] * self.gain);
             if left.abs().max(right.abs()) > 0.001 {
                 self.last_content = Some(now);
             }
@@ -991,6 +1061,12 @@ impl TritonPcmState {
                 (right * 32767.0).round() as i16,
             ]);
         }
+    }
+
+    fn reset_filter(&mut self) {
+        self.history = [[0.0; 2]; 48];
+        self.history_index = 0;
+        self.input_count = 0;
     }
 
     fn config_report(&self, operation: u8) -> [u8; 4] {
@@ -1069,8 +1145,7 @@ impl TritonPcmState {
                 let _ = self.write_config(hid, handle, 1);
                 self.phase = TritonPcmPhase::Disarmed;
                 self.pending.clear();
-                self.sums = [0.0; 2];
-                self.decimation_count = 0;
+                self.reset_filter();
                 tracing::info!("Steam Controller PCM stream disarmed after idle hangover");
             }
             TritonPcmPhase::Armed => {
@@ -1087,8 +1162,7 @@ impl TritonPcmState {
                         let _ = self.write_config(hid, handle, 1);
                         self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
                         self.pending.clear();
-                        self.sums = [0.0; 2];
-                        self.decimation_count = 0;
+                        self.reset_filter();
                         tracing::warn!(written, "Steam Controller PCM: HID output failed; stream stopped");
                     } else {
                         // Anchor the next interval to this send attempt. If
@@ -1109,8 +1183,7 @@ impl TritonPcmState {
         }
         self.phase = TritonPcmPhase::Disarmed;
         self.pending.clear();
-        self.sums = [0.0; 2];
-        self.decimation_count = 0;
+        self.reset_filter();
         self.last_content = None;
     }
 }
@@ -1502,7 +1575,12 @@ impl Thread<'_> {
     /// Sends the game's independent L2/R2 rumble channels as finite tone
     /// reports to the matching Triton grip actuators.
     fn trigger_haptics(&mut self) {
-        let levels = super::steam::trigger_rumble_levels();
+        let fallback = super::steam::trigger_rumble_levels();
+        let native = super::playstation::triggers();
+        let levels = [
+            steam_trigger_level(native.left, fallback[0]),
+            steam_trigger_level(native.right, fallback[1]),
+        ];
         let hid = self.api.hid;
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else { continue };

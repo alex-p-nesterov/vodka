@@ -3,7 +3,7 @@
 **Status snapshot:** 2026-12-17  
 **Analyzed branch:** `release-candidate/dualsense-steam-pcm-bridge`  
 **Analyzed HEAD:** `91bb10cc3f11130eef8567c7059ba4214d071973`  
-**Scope:** diagnosis and proposed engineering work only. No runtime code was changed by this document.
+**Scope:** source-level diagnosis plus the first runtime remediation pass. Hardware calibration and physical acceptance remain outstanding.
 
 This page records two reported hardware symptoms and separates facts visible
 in the current source from hypotheses that still require runtime traces or
@@ -14,7 +14,7 @@ target USB/Puck hardware in this branch.
 
 | Symptom | Confirmed source-level finding | Most likely explanation | Proposed direction |
 |---|---|---|---|
-| Steam Controller trigger/grip haptics do not respond | Steam consumes only the two scalar channels from GameInput `SetRumble`; it does not consume the native trigger programs captured by the PlayStation `Pad::Apply` hook | The game may be sending trigger effects through `Pad::Apply` while the GameInput L2/R2 channels stay at zero; alternatively the opt-in route or HID output may not be active | Trace both sources, then route a shared semantic trigger effect to the Steam backend |
+| Steam Controller trigger/grip haptics do not respond | Steam now consumes native DualSense vibration programs (`0x26`) as well as scalar `SetRumble` fallback; resistance modes are explicitly skipped | Remaining risks are startup capability advertisement, route configuration, HID output and unvalidated actuator mapping | Trace both sources and validate native vibration and scalar fallback on hardware |
 | DualSense PadHaptics bridge sounds/feels dull on Steam | DualSense gain is applied in the WASAPI player, after the Steam PCM fan-out; Steam gets unamplified samples and reduces 48 kHz to 8 kHz using a six-sample arithmetic average | The Steam sink is receiving a raw DualSense-oriented mix with no Steam-specific gain or actuator-aware DSP; the current decimator also does not provide a designed anti-alias response | Add a separately calibrated Steam DSP chain: gain/limiter, proper low-pass and resampling, diagnostics and per-transport validation |
 
 ## 1. Trigger haptics do not respond
@@ -39,7 +39,7 @@ report only if all of these conditions hold:
    `0x1302`, `0x1304` or `0x1305`.
 4. The per-device secondary raw HIDAPI output handle opens successfully.
 5. The global feedback gate is enabled.
-6. At least one of the L2/R2 values supplied to `SetRumble` is nonzero.
+6. At least one effective source is active: a native PlayStation vibration program (`0x26`) or a nonzero L2/R2 scalar value from `SetRumble`.
 
 The setting is read into the SDL thread's settings at startup; restart after
 changing the launcher option or environment is required.
@@ -68,9 +68,13 @@ The PlayStation output combines:
 - native per-trigger effects captured from `Pad::Apply`; and
 - scalar trigger-rumble levels supplied by GameInput `SetRumble`.
 
-The Steam backend currently reads only the scalar GameInput atomics. It does
-not read the effective result of the PlayStation trigger path and does not
-subscribe to the `Pad::Apply` hook's semantic events.
+The Steam backend now reads `playstation::triggers()` in addition to the
+scalar GameInput atomics. Native vibration mode `0x26` is translated to a
+grip tone using the strongest active zone as amplitude. Resistance and weapon
+modes (`0x21`/`0x25`) are explicitly skipped rather than misrepresented as
+vibration. Scalar L2/R2 values remain the fallback when no native program is
+active. This is a first bridge from the captured effective trigger state, not
+a general semantic event bus.
 
 Consequently, a game can produce visible DualSense trigger effects while
 Steam receives no trigger request if the title uses native `Pad::Apply`
@@ -190,9 +194,11 @@ The same raw samples are fanned out to two consumers:
   directly. It does not receive the gain already applied by the DualSense
   player.
 
-The Steam consumer then:
-1. averages each group of six 48 kHz samples;
-2. clamps the result to [-1, 1] and converts it to signed 16-bit;
+The Steam consumer now applies its own configurable gain (`LARP_STEAM_PCM_GAIN_DB`,
+default +6 dB, clamped to -12..+18 dB), a persistent 48-tap Hamming-windowed
+low-pass FIR before 6:1 decimation, and a soft-knee limiter before converting
+to signed 16-bit. Filter history persists across mixer callbacks and resets
+when the stream stops.
 3. sends 8 kHz stereo data in `0x88` packets;
 4. uses mode 0 (USB, s16) or mode 8 (Puck/Nereid, G.711 μ-law).
 
@@ -202,11 +208,10 @@ designed multi-stage anti-alias filter or a device-specific haptic equalizer.
 
 ### 2.2 Confirmed shortcomings and likely perceptual effects
 
-**Steam receives no Steam-specific gain.** The +8 dB default is applied only
-inside the DualSense WASAPI player. The Steam fan-out happens before that
-stage, so the Steam PCM path remains at the mixer's original level. This can
-make the effect feel weak or lacking body even though the DualSense output
-sounds correct.
+**Steam receives independent gain and peak control.** The PCM sink now applies
+`LARP_STEAM_PCM_GAIN_DB` independently of the DualSense WASAPI gain. The
+initial +6 dB default is a software starting point, not a hardware-calibrated
+value; it can be tuned without changing DualSense output.
 
 **The source mix is not adapted to the Steam actuator response.** The game
 mix is designed as a PadHaptics submix and is tuned in the current code for
@@ -214,11 +219,11 @@ DualSense output. The Steam grip actuators have a different mechanical and
 frequency response. Copying the samples does not make the two devices
 perceptually equivalent.
 
-**The rate conversion is rudimentary.** A six-sample arithmetic mean reduces
-48 kHz to 8 kHz, but its frequency response and stop-band rejection are not
-controlled. It can smear short transients and allow unwanted content to fold
-into the output band. It is not equivalent to a proper low-pass plus
-band-limited resampler.
+**The rate conversion now has an explicit FIR stage.** A persistent 48-tap
+windowed low-pass filter is applied before 6:1 decimation, reducing aliasing
+and avoiding callback-boundary resets. Its response is deterministic, but
+pass-band/stop-band measurements and actuator-specific cutoff calibration
+remain outstanding; it is not claimed to be a final device EQ.
 
 **Puck and USB are not equivalent paths.** Puck/Nereid uses G.711 μ-law,
 which has a different quantization/noise profile from wired signed 16-bit
@@ -267,14 +272,13 @@ and the Steam PCM queue:
 
 Recommended implementation:
 
-1. **Independent gain control.** Add a Steam-only PCM gain setting, for
-   example `LARP_STEAM_PCM_GAIN_DB`. Apply it before conversion, clamp the
-   allowed range and use a soft limiter rather than hard clipping. Do not
-   automatically copy the DualSense +8 dB default: calibrate the Steam
-   setting on hardware.
-2. **Proper resampling.** Replace six-sample averaging with a tested
-   low-pass FIR/polyphase or windowed-sinc resampler. Keep the filter state
-   across mixer callbacks so block boundaries do not reset the waveform.
+1. **Independent gain control — implemented.** `LARP_STEAM_PCM_GAIN_DB`
+   defaults to +6 dB and is clamped to -12..+18 dB. The Steam sink uses a
+   soft-knee limiter; DualSense gain and its WASAPI path are unchanged.
+2. **Anti-alias resampling — first pass implemented.** A persistent 48-tap
+   Hamming-windowed low-pass FIR precedes 6:1 decimation. Filter state is
+   preserved across callbacks and reset on stream teardown. Measure its
+   frequency response before treating the cutoff as final.
 3. **Actuator-aware spectral shaping.** Add a configurable low-pass cutoff
    and only add further EQ after measuring the actual controller. A
    community implementation documents a fourth-order Butterworth before
@@ -324,14 +328,17 @@ is not sufficient to tune the filter reproducibly.
 
 ## 3. Recommended implementation order
 
-1. Add diagnostics for both issues before changing the output algorithms.
-2. Confirm whether the game supplies nonzero GameInput trigger channels or
-   only native `Pad::Apply` effects.
-3. Implement the shared semantic trigger source and Steam translation.
-4. Add a dedicated Steam PCM gain/limiter and proper 48-to-8 kHz DSP.
-5. Validate direct `0x83` and PCM probes on USB; repeat on Puck/Nereid.
-6. Update the main [haptics reference](haptics.md) with measured results and
-   keep software tests, protocol assumptions and hardware evidence separate.
+1. **Implemented in this pass:** native trigger-program consumption for Steam,
+   explicit rejection of resistance-only effects, independent PCM gain/soft
+   limiting, and persistent FIR decimation.
+2. Add edge-triggered source/consumer diagnostics and expose source frequency
+   to the Triton tone encoder.
+3. Validate direct `0x83` tones and PCM impulses/sweeps on USB; repeat on
+   Puck/Nereid and calibrate per-transport gain.
+4. Measure FIR pass-band/stop-band response and tune the cutoff from hardware
+   data rather than copying another controller's profile.
+5. Update [haptics reference](haptics.md) with measured results, keeping
+   software tests, protocol assumptions and hardware evidence separate.
 
 ## 4. Acceptance criteria
 
@@ -350,8 +357,8 @@ is not sufficient to tune the filter reproducibly.
 
 - Steam has an independent gain control and never relies on the DualSense
   WASAPI gain stage.
-- The resampler has measured pass-band and stop-band behavior and no block
-  boundary discontinuities.
+- The persistent FIR resampler has no callback-boundary state resets;
+  measured pass-band and stop-band behavior remain a hardware-validation item.
 - No sustained clipping, unexplained queue growth or packet starvation occurs.
 - USB and Puck/Nereid have separately recorded results.
 - The same source effect has a clearly documented and repeatable tactile
