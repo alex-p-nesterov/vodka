@@ -204,6 +204,12 @@ impl Settings {
         self.enabled && self.gyro_enabled
     }
 
+    /// Whether the Steam mapper owns the physical left-pad click instead of
+    /// forwarding it through the ordinary SDL View-button mapping.
+    pub fn left_touchpad_mapper_enabled(&self) -> bool {
+        self.enabled && self.left_enabled
+    }
+
     pub fn haptics_enabled(&self) -> bool {
         self.enabled && self.haptics_enabled
             && (self.left_haptics_enabled || self.right_haptics_enabled)
