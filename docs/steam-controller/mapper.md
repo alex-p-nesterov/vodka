@@ -1,7 +1,7 @@
 # Steam Controller (2026 / Triton)
 
 > **Status updated: 2026-12-17.** This guide describes the implementation on
-> `release-candidate/dualsense-trigger-only`. It distinguishes implemented software
+> `release-candidate/steamcontroller-2`. It distinguishes implemented software
 > paths from effects that have not been confirmed on physical hardware.
 >
 > Related pages:
@@ -33,12 +33,10 @@ Native Steam Controller Bluetooth PID `0x1303` is not enabled. Linux support
 is not claimed. This does not disable ordinary Bluetooth XInput-compatible
 controllers.
 
-The bundled/managed SDL runtime remains **SDL 3.4.20**. Do not replace it with
-an arbitrary SDL DLL. The runtime package is SHA-256 pinned, and this branch
-does not update its binary or hash. The code can detect selected SDL 3.6.0+
-APIs at runtime, but that is a compatibility path—not a bundled or launcher-
-managed SDL 3.6.0 package. See
-[SDL runtime compatibility](runtime.md).
+The Steam Controller path accepts **exactly SDL 3.4.20**. The loader rejects
+any other reported SDL version, including SDL 3.6.0+. The managed runtime
+package remains SHA-256 pinned; this branch does not update its binary or hash.
+See [SDL runtime compatibility](runtime.md).
 
 VODKA loads `SDL3.dll` from its runtime folder or from the directory named by
 `LARP_SDL_PATH`. The latter is a directory, not a DLL filename. Any custom
@@ -106,10 +104,9 @@ Compile-time assertions check the FFI event structure size and alignment.
 This limits the amount of queue work per poll and avoids consuming ordinary
 button/window events.
 
-### SDL 3.4.x and SDL 3.6.0 input mapping
+### SDL 3.4.20 input mapping
 
-With the bundled SDL 3.4.20 mapping, Triton capacitive contacts are exposed
-through device-specific MISC buttons:
+Triton capacitive contacts are exposed through device-specific MISC buttons:
 
 | SDL button | Signal |
 |---|---|
@@ -118,11 +115,8 @@ through device-specific MISC buttons:
 | MISC6 | Left-grip touch |
 | MISC5 | Right-grip touch |
 
-The optional SDL 3.6.0+ path uses the public Capsense API for stick/grip
-contacts. In that mapping MISC3/MISC4 are digital left/right trigger-click
-inputs, not stick-touch signals. If the required Capsense exports are missing,
-the code fails closed for those contacts rather than interpreting a trigger
-click as a gyro gate.
+The mapper does not expose separate digital trigger-click inputs; analog
+trigger axes are forwarded unchanged.
 
 The physical left-pad click is read separately. With the Steam mapper enabled,
 it becomes the left-pad click input; with the mapper disabled, the ordinary
