@@ -86,11 +86,14 @@ have independent switches; enabling one does not enable the others.
 | Steam Controller 2026 | Enables the Triton mapper | Off |
 | Steam Controller Trackpad Haptics | Discrete trackpad click/tick feedback | Off |
 | Steam Controller Trigger Haptics | Routes GameInput L2/R2 values and supported native PlayStation vibration effects to corresponding grip actuators | Off |
+| Grip Rumble | Enables the normal SDL low/high rumble path for Triton | On (effective only with mapper enabled) |
+| Grip Rumble Intensity | Scales the low/high rumble channels | 100% |
+| Accelerometer Shake Action | Maps a deliberate shake to a gamepad action or temporary gyro gate | Off |
 
 Trackpad Haptic Intensity defaults to +50% (neutral). The selectable range
-remains -10% to +100% in 10% steps. Input mapping and settings
-that are not currently exposed in the launcher are documented in
-[mapper.md](mapper.md).
+remains -10% to +100% in 10% steps. Detailed mapping behavior, gyro activation
+gates and diagnostic runtime options are documented in [mapper.md](mapper.md)
+and [haptics.md](haptics.md).
 
 ## Evidence and update policy
 
