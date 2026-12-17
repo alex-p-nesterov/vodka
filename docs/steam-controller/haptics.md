@@ -1,7 +1,7 @@
 # Steam Controller (2026): haptics and output transport
 
 **Status snapshot:** 2026-12-17  
-**Development branch:** `feature/dualsense-steam-pcm-bridge`
+**Release candidate:** `release-candidate/dualsense-steam-pcm-bridge`
 
 This is the canonical reference for all Steam Controller output paths. It
 separates software implementation, protocol assumptions, automated tests and
@@ -20,9 +20,9 @@ See the [documentation home](README.md) for the feature overview, the
 | Steam Controller input | VID/PID matching, touchpads, D-pad/analog mapping, gyro gates and four paddles | Mapper unit tests | Input operation on USB/Puck was reported in earlier project testing; not re-run during this documentation pass |
 | General rumble (`0x80`) | Existing `SDL_RumbleGamepad` low/high path; Steam-specific scaling | Software path and settings/conversion tests | Exact physical actuator routing is unverified |
 | Trackpad effects (`0x82`) | Semantic click/tick generation, typed report encoding, optional output transport and intensity | Event and report tests | Not verified on USB/Puck |
-| Trigger rumble emulation (`0x83`) | Independent GameInput L2/R2 capture, left/right grip-tone routing, bounded renewal and finite release | Channel sanitization, encoder and renewal-cadence tests | Experimental; not verified on USB/Puck |
+| Trigger rumble emulation (`0x83`) | GameInput L2/R2 plus native PlayStation vibration program (`0x26`) translated to grip tone; native resistance modes (`0x21`/`0x25`) are explicitly not emulated | Channel sanitization, effect-to-amplitude mapping, encoder and renewal tests | Experimental; not verified on USB/Puck |
 | Alternate trackpad reports (`0x81`, `0x84`, `0x85`) | Typed diagnostic encoders; `0x82` remains normal default; `0x83` is used by the separate grip-tone route | Encoder tests | No physical confirmation |
-| PCM bridge (`0x86`/`0x88`) | Opt-in PadHaptics capture, bounded queues, USB s16/Puck μ-law encoding, arm/disarm state machine and monotonic pacing | Configuration, packet, downsampling and μ-law tests | Experimental; not verified on USB/Puck |
+| PCM bridge (`0x86`/`0x88`) | Opt-in PadHaptics capture, Steam-only gain/soft-knee limiter, persistent 48-tap FIR before 6:1 decimation, USB s16/Puck μ-law packetization | FIR, limiter, downsampling, configuration, packet and μ-law tests | Experimental; not verified on USB/Puck; packet-rate risk remains |
 | SDL 3.6.0+ compatibility | Optional short-effect and Capsense API bindings | Unit/compile coverage | No managed or bundled 3.6.0 runtime is selected by this branch |
 
 ## Shared rules and output ownership
