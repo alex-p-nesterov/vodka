@@ -189,11 +189,7 @@ const TRITON_TRIGGER_TONE_MS: u16 = 250;
 const TRITON_TRIGGER_TONE_RENEW: Duration = Duration::from_millis(150);
 const TRITON_TRIGGER_TONE_MIN_GAP: Duration = Duration::from_millis(30);
 
-const SDL_VERSION_3_6_0: c_int = 3_006_000;
-
-fn supports_short_triton_haptics(version: c_int, has_send_gamepad_effect: bool) -> bool {
-    version >= SDL_VERSION_3_6_0 && has_send_gamepad_effect
-}
+const SDL_REQUIRED_VERSION: c_int = 3_004_020;
 
 /// The 0x82 command report uses zero-based trackpad indexes, not the 1/2
 /// side mask used by other Triton messages (for example the feature report).
@@ -353,13 +349,7 @@ macro_rules! api {
         struct Api {
             $($field: $ty,)*
             hid: Option<HidApi>,
-            /// SDL 3.6.0+ routes short Triton haptic reports through its
-            /// already-open HIDAPI device. Older SDL builds use the raw fallback.
-            send_gamepad_effect: Option<unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>,
-            gamepad_has_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
-            get_gamepad_capsense: Option<unsafe extern "C" fn(Gamepad, c_int) -> bool>,
-            short_haptic_reports: bool,
-            trigger_click_buttons: bool,
+            version: c_int,
         }
 
         impl Api {
@@ -390,26 +380,19 @@ macro_rules! api {
                         },
                     })
                 })();
-                let send_gamepad_effect = find(c"SDL_SendGamepadEffect").ok().map(|f| {
-                    // SAFETY: SDL 3 declares SDL_SendGamepadEffect(Gamepad, const void *, int).
-                    unsafe {
-                        std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, *const c_void, c_int) -> bool>(f)
-                    }
-                });
-                let gamepad_has_capsense = find(c"SDL_GamepadHasCapSense").ok().map(|f| {
-                    // SAFETY: SDL 3.6.0 declares (SDL_Gamepad *, SDL_GamepadCapSenseType).
-                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, c_int) -> bool>(f) }
-                });
-                let get_gamepad_capsense = find(c"SDL_GetGamepadCapSense").ok().map(|f| {
-                    // SAFETY: SDL 3.6.0 declares (SDL_Gamepad *, SDL_GamepadCapSenseType).
-                    unsafe { std::mem::transmute::<Export, unsafe extern "C" fn(Gamepad, c_int) -> bool>(f) }
-                });
                 let version = {
                     let f = find(c"SDL_GetVersion")?;
                     // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
                     unsafe { std::mem::transmute::<Export, unsafe extern "C" fn() -> c_int>(f)() }
                 };
-                let short_haptic_reports = supports_short_triton_haptics(version, send_gamepad_effect.is_some());
+                if version != SDL_REQUIRED_VERSION {
+                    return Err(format!(
+                        "unsupported SDL3.dll version: expected 3.4.20, got {}.{}.{}",
+                        version / 1_000_000,
+                        version / 1000 % 1000,
+                        version % 1000,
+                    ));
+                }
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
@@ -417,11 +400,7 @@ macro_rules! api {
                         unsafe { std::mem::transmute::<Export, $ty>(f) }
                     },)*
                     hid,
-                    send_gamepad_effect,
-                    gamepad_has_capsense,
-                    get_gamepad_capsense,
-                    short_haptic_reports,
-                    trigger_click_buttons: version >= SDL_VERSION_3_6_0,
+                    version,
                 })
             }
         }
@@ -429,7 +408,6 @@ macro_rules! api {
 }
 
 api! {
-    get_version: c"SDL_GetVersion" => unsafe extern "C" fn() -> c_int,
     set_main_ready: c"SDL_SetMainReady" => unsafe extern "C" fn(),
     set_hint: c"SDL_SetHint" => unsafe extern "C" fn(*const c_char, *const c_char) -> bool,
     init: c"SDL_Init" => unsafe extern "C" fn(u32) -> bool,
@@ -535,7 +513,6 @@ impl Api {
     /// Sends one of the typed Triton output reports for a semantic pad event.
     fn write_trackpad_haptic(
         &self,
-        gamepad: Gamepad,
         handle: Option<HidDevice>,
         side: TritonTrackpadSide,
         effect: super::steam::HapticEffect,
@@ -543,16 +520,6 @@ impl Api {
         script_id: u8,
     ) -> Result<usize, c_int> {
         let report = encode_trackpad_effect_report(side, effect, kind, script_id);
-        if self.short_haptic_reports {
-            let Some(send) = self.send_gamepad_effect else { return Err(-1) };
-            // SAFETY: the live gamepad belongs to this SDL-owning thread and
-            // the report is a bounded, typed Triton output payload.
-            return if unsafe { send(gamepad, report.as_ptr().cast(), report.len() as c_int) } {
-                Ok(report.len())
-            } else {
-                Err(-1)
-            };
-        }
         let (Some(hid), Some(handle)) = (self.hid, handle) else { return Err(-1) };
         // SAFETY: an open HIDAPI handle and a fixed, typed report buffer.
         let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
@@ -621,17 +588,8 @@ impl Api {
         samples
     }
 
-    /// Read a Triton capacitive sensor. SDL 3.6 uses the explicit Capsense API;
-    /// SDL 3.4 maps these inputs to MISC3..MISC6 buttons.
-    fn capsense(&self, gamepad: Gamepad, kind: c_int, fallback_button: c_int) -> bool {
-        if self.trigger_click_buttons {
-            if let (Some(has), Some(get)) = (self.gamepad_has_capsense, self.get_gamepad_capsense) {
-                // SAFETY: the live gamepad belongs to this SDL-owning thread.
-                return unsafe { has(gamepad, kind) && get(gamepad, kind) };
-            }
-            // MISC3/MISC4 become trigger-click buttons in SDL 3.6.
-            return false;
-        }
+    /// SDL 3.4.20 exposes Triton's capacitive sensors as MISC3..MISC6 buttons.
+    fn capsense(&self, gamepad: Gamepad, fallback_button: c_int) -> bool {
         unsafe { (self.get_gamepad_button)(gamepad, fallback_button) }
     }
 
@@ -642,10 +600,6 @@ impl Api {
         gyro: Option<([f32; 3], u64)>,
         accelerometer: Option<([f32; 3], u64)>,
     ) -> super::steam::Input {
-        const CAPSENSE_LEFT_STICK: c_int = 0;
-        const CAPSENSE_RIGHT_STICK: c_int = 1;
-        const CAPSENSE_LEFT_GRIP: c_int = 2;
-        const CAPSENSE_RIGHT_GRIP: c_int = 3;
         let left = self.touchpad(gamepad, 0);
         let right = self.touchpad(gamepad, 1);
         let (gyro_data, gyro_timestamp_ns, gyro_valid) = gyro
@@ -657,10 +611,10 @@ impl Api {
             left,
             right,
             left_click: button(SDL_GAMEPAD_BUTTON_TOUCHPAD),
-            left_stick_touch: self.capsense(gamepad, CAPSENSE_LEFT_STICK, SDL_GAMEPAD_BUTTON_MISC3),
-            right_stick_touch: self.capsense(gamepad, CAPSENSE_RIGHT_STICK, SDL_GAMEPAD_BUTTON_MISC4),
-            left_grip_touch: self.capsense(gamepad, CAPSENSE_LEFT_GRIP, SDL_GAMEPAD_BUTTON_MISC6),
-            right_grip_touch: self.capsense(gamepad, CAPSENSE_RIGHT_GRIP, SDL_GAMEPAD_BUTTON_MISC5),
+            left_stick_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC3),
+            right_stick_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC4),
+            left_grip_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC6),
+            right_grip_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC5),
             gyro: gyro_data,
             gyro_valid,
             gyro_timestamp_ns,
@@ -868,7 +822,7 @@ fn sdl() -> Result<(Api, String), String> {
         (api.set_event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, true);
     }
     // SAFETY: as above.
-    let version = unsafe { (api.get_version)() };
+    let version = api.version;
     let what = format!(
         "SDL {}.{}.{} ({})",
         version / 1_000_000,
@@ -997,17 +951,6 @@ impl Raw {
                 }),
                 axes: {
                     let mut axes = std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int));
-                    // SDL 3.6.0 maps Triton's digital trigger clicks to MISC3/4.
-                    // Preserve them for the title as a fully pressed trigger,
-                    // while 3.4.x continues to use the analog axes unchanged.
-                    if steam_mapper_enabled && api.trigger_click_buttons {
-                        if (api.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC3) {
-                            axes[4] = i16::MAX;
-                        }
-                        if (api.get_gamepad_button)(gamepad, SDL_GAMEPAD_BUTTON_MISC4) {
-                            axes[5] = i16::MAX;
-                        }
-                    }
                     axes
                 },
             }
@@ -1158,7 +1101,7 @@ impl Thread<'_> {
             let raw = Raw::read(&self.api, gamepad, steam_mapper_enabled);
             let state = raw.state();
             let haptics = if is_steam
-                && ((self.steam_settings.haptics_enabled() && !self.api.short_haptic_reports)
+                && (self.steam_settings.haptics_enabled()
                     || self.steam_settings.trigger_haptics_enabled())
             {
                 let handle = self.api.open_haptics(id);
@@ -1258,7 +1201,7 @@ impl Thread<'_> {
                 if output.mouse_delta != [0, 0] {
                     crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
                 }
-                if pad.haptics.is_some() || self.api.short_haptic_reports {
+                if pad.haptics.is_some() {
                     for (side, effect) in [
                         (TritonTrackpadSide::Left, output.haptics.left),
                         (TritonTrackpadSide::Right, output.haptics.right),
@@ -1266,7 +1209,7 @@ impl Thread<'_> {
                         let Some(effect) = effect else { continue };
                         let effect = effect.with_intensity(steam.settings.haptic_intensity_percent);
                         match self.api.write_trackpad_haptic(
-                            pad.gamepad, pad.haptics, side, effect,
+                            pad.haptics, side, effect,
                             steam.settings.haptic_report, steam.settings.haptic_script_id,
                         ) {
                             Ok(_) => {
@@ -1319,6 +1262,13 @@ impl Thread<'_> {
     /// Sends the game's independent L2/R2 rumble channels as finite tone
     /// reports to the matching Triton grip actuators.
     fn trigger_haptics(&mut self) {
+        // Avoid polling global rumble state and taking the PlayStation trigger
+        // locks when no Steam Controller has an active grip-haptics route.
+        if !self.pads.iter().any(|pad| {
+            pad.as_ref().is_some_and(|pad| pad.trigger_haptics.is_some())
+        }) {
+            return;
+        }
         let fallback = super::steam::trigger_rumble_levels();
         let native = super::playstation::triggers();
         let levels = [
