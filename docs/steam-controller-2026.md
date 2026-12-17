@@ -179,13 +179,13 @@ The mapper emits sparse semantic events, not continuous rumble:
 | Left-pad physical click pressed | Click | -14 dB |
 | Left-pad physical click released | Click | -14 dB |
 | D-pad sector changes while clicked | Tick | -3 dB |
-| Left analog pad moves | Tick | -3 dB |
+| Left analog pad moves | None | — |
 | Right camera pad moves | Tick | -3 dB |
 | Initial contact without movement | None | — |
 | Stationary finger | None | — |
 
 A slide tick requires at least 0.006 normalized pad-coordinate displacement.
-Secondary movement/sector ticks share an approximately 80 ms per-pad cooldown.
+Right-camera slide ticks and left D-pad sector ticks share a 16-input-update per-pad cooldown.
 Events inside the cooldown are discarded, not queued for a later burst.
 
 The **Steam Controller Trackpad Haptics** switch controls the global path.
