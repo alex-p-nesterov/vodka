@@ -22,7 +22,7 @@ commit `a6af30bc0d607cb661555627b324698e65acfaf0`.
 | Stick/grip touch | SDL 3.4.x MISC3–MISC6 fallback; SDL 3.6 Capsense exports are optional and fail closed; gyro gates are configurable | Input mapper tests | Touch mapping and trigger-click separation need USB/Puck confirmation |
 | Accelerometer | Sensor sampling, gravity-following shake detection and configurable button/gyro action | Software tests | Gesture threshold/noise behavior not validated on hardware |
 | Triton reports `0x81`, `0x83`, `0x84`, `0x85` | Typed report-specific encoders and diagnostic environment selection; `0x82` remains default | Encoder tests, including side tables and valid script IDs | No report has been confirmed physically |
-| PCM bridge | Opt-in DualSense PadHaptics capture, bounded queue, USB s16/Puck μ-law encoding, `0x86` configure/stop, `0x88` packets and `0x44` feedback pacing | Software tests cover queue/encoding/protocol helpers | Experimental; synchronous HID writes and all transport/output behavior need hardware validation |
+| PCM bridge | Opt-in DualSense PadHaptics capture, bounded queue, USB s16/Puck μ-law encoding, `0x86` configure/stop, `0x88` packets and monotonic transport-rate pacing; does not read `0x44` on the second HID handle | Software tests cover config bytes, packet layout, downsampling and μ-law encoding | Experimental; synchronous HID writes and all transport/output behavior need hardware validation |
 | SDL 3.6.0 runtime | Optional API binding/capability gates are present; bundled runtime remains SDL 3.4.20 | Compile/unit coverage only | No verified managed 3.6.0 binary/package; stable runtime must remain unchanged |
 
 ### Verification snapshot
@@ -53,7 +53,7 @@ commit `a6af30bc0d607cb661555627b324698e65acfaf0`.
 2. Run the hardware matrix below on USB and Puck: identify each trackpad and
    grip motor independently; verify stop, gain, concurrency and reconnect.
 3. Validate all `0x81`–`0x85` report modes individually at safe gain.
-4. Validate PCM configure, format, feedback pacing, queue latency, stop,
+4. Validate PCM configure, format, fixed packet cadence, queue latency, stop,
    mute, idle timeout, disconnect and process-exit behavior on both transports.
 5. Verify stick/grip capacitive sensing, trigger clicks, gyro gates and shake
    action without false activation.
@@ -597,10 +597,13 @@ button callback. It needs:
   game event that created them;
 - tests with golden byte vectors and deterministic sample sequences.
 
-Community documentation also describes input report `0x44` as carrying
-per-actuator stream state. Parsing it may be useful for underrun/stall
-diagnostics, but the available reference implementation does not use it as
-a complete flow-control mechanism. Do not assume it solves pacing.
+Community documentation describes input report `0x44` as carrying per-actuator
+stream state, but references disagree on whether it is useful for flow control.
+VODKA does not read it through its second HID handle: that handle shares the
+controller interface with SDL's input reader, so an extra read could compete
+for input reports. The bridge instead uses the transport's documented fixed
+packet cadence. Revisit `0x44` only with a non-interfering input path and
+hardware captures.
 
 ### `0x83` LFO tone as a bridge/fallback
 

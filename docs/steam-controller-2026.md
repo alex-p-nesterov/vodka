@@ -200,14 +200,17 @@ accelerometer support leaves the rest of the controller functional.
 
 The launcher also exposes an opt-in DualSense PadHaptics-to-Triton PCM bridge.
 It captures the existing game haptics submix, downsamples it on the SDL output
-thread and streams 0x88 packets after a 0x86 configure/arm sequence. When the
-0x44 audio-buffer feedback report is available, packet pacing follows the
-actuator's needs-more-data signal; otherwise it falls back to the transport's
-fixed packet cadence. USB uses
+thread and streams 0x88 packets after a 0x86 configure/arm sequence. A monotonic
+pacer uses the transport cadence: a nominal 1.875 ms minimum interval for
+15-frame USB packets, or 3.875 ms for 31-frame Puck packets. Scheduling
+delays may lengthen these intervals; the pacer never sends catch-up bursts. The bridge deliberately does not
+read the reverse-engineered 0x44 status report through its secondary HID
+handle, avoiding competition with SDL's own controller-input reader. USB uses
 8 kHz signed 16-bit; Puck uses 8 kHz G.711 mu-law. It targets the two internal
 grip actuators only. The queue is bounded and non-blocking on the mixer's audio
-thread; the stream is disarmed after an idle hangover or device teardown. This
-is experimental and still requires physical USB/Puck validation.
+thread; stale queued samples are cleared on stop or output failure, and the
+stream is disarmed after an idle hangover or device teardown. This is
+experimental and still requires physical USB/Puck validation.
 
 ## Experimental Triton output reports
 

@@ -263,7 +263,6 @@ struct HidApi {
     get_joystick_path_for_id: unsafe extern "C" fn(u32) -> *const c_char,
     open_path: unsafe extern "C" fn(*const c_char) -> HidDevice,
     write: unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int,
-    read_timeout: Option<unsafe extern "C" fn(HidDevice, *mut u8, usize, c_int) -> c_int>,
     close: unsafe extern "C" fn(HidDevice),
 }
 
@@ -303,12 +302,6 @@ macro_rules! api {
                                 find(c"SDL_hid_write").ok()?
                             )
                         },
-                        read_timeout: find(c"SDL_hid_read_timeout").ok().map(|f| {
-                            // SAFETY: SDL_hid_read_timeout(HIDDevice *, unsigned char *, size_t, int).
-                            unsafe {
-                                std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice, *mut u8, usize, c_int) -> c_int>(f)
-                            }
-                        }),
                         close: unsafe {
                             std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice)>(
                                 find(c"SDL_hid_close").ok()?
@@ -850,10 +843,6 @@ struct TritonPcmState {
     phase: TritonPcmPhase,
     last_content: Option<Instant>,
     last_packet: Instant,
-    feedback_seen: bool,
-    feedback_need_more: [bool; 2],
-    feedback_error: bool,
-    feedback_last: Option<Instant>,
 }
 
 impl TritonPcmState {
@@ -869,10 +858,6 @@ impl TritonPcmState {
             phase: TritonPcmPhase::Disarmed,
             last_content: None,
             last_packet: Instant::now(),
-            feedback_seen: false,
-            feedback_need_more: [false; 2],
-            feedback_error: false,
-            feedback_last: None,
         }
     }
 
@@ -903,36 +888,13 @@ impl TritonPcmState {
         }
     }
 
-    fn record_feedback(&mut self, actuator: u8, status: u8) {
-        if actuator > 1 {
-            return;
-        }
-        self.feedback_seen = true;
-        self.feedback_last = Some(Instant::now());
-        self.feedback_need_more[actuator as usize] = status & 0x04 != 0;
-        if status & 0x53 != 0 {
-            // Overrun, stream-stopped or config-rejected are transport faults.
-            self.feedback_error = true;
-        }
-    }
-
-    fn read_feedback(&mut self, hid: HidApi, handle: HidDevice) {
-        let Some(read) = hid.read_timeout else { return };
-        for _ in 0..8 {
-            let mut report = [0u8; 64];
-            // SAFETY: timeout=0 makes this a non-blocking read into a fixed buffer.
-            let count = unsafe { read(handle, report.as_mut_ptr(), report.len(), 0) };
-            if count <= 0 {
-                break;
-            }
-            if count >= 3 && report[0] == 0x44 {
-                self.record_feedback(report[1], report[2]);
-            }
-        }
+    fn config_report(&self, operation: u8) -> [u8; 4] {
+        [0x86, operation, 2, if operation == 2 { self.mode } else { 0 }]
     }
 
     fn write_config(&self, hid: HidApi, handle: HidDevice, operation: u8) -> bool {
-        let report = [0x86, operation, 2, if operation == 2 { self.mode } else { 0 }];
+        // Output report 0x86: byte 2 selects INT_BOTH (both grip actuators).
+        let report = self.config_report(operation);
         // SAFETY: the raw HID handle is owned by this SDL thread; report is a
         // four-byte output-only Triton stream configuration.
         let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
@@ -970,7 +932,6 @@ impl TritonPcmState {
         const ARM_DELAY: Duration = Duration::from_millis(10);
         const RETRY_DELAY: Duration = Duration::from_millis(250);
         let now = Instant::now();
-        self.read_feedback(hid, handle);
         let recent = self.last_content.is_some_and(|last| now.saturating_duration_since(last) < HANGOVER);
         match self.phase {
             TritonPcmPhase::Disarmed if recent => {
@@ -985,10 +946,6 @@ impl TritonPcmState {
                 if recent && self.write_config(hid, handle, 2) {
                     self.phase = TritonPcmPhase::Armed;
                     self.last_packet = now;
-                    self.feedback_seen = false;
-                    self.feedback_need_more = [false; 2];
-                    self.feedback_error = false;
-                    self.feedback_last = None;
                     tracing::info!(mode = self.mode, "Steam Controller PCM stream armed");
                 } else {
                     self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
@@ -1007,37 +964,32 @@ impl TritonPcmState {
                 let _ = self.write_config(hid, handle, 1);
                 self.phase = TritonPcmPhase::Disarmed;
                 self.pending.clear();
+                self.sums = [0.0; 2];
+                self.decimation_count = 0;
                 tracing::info!("Steam Controller PCM stream disarmed after idle hangover");
             }
             TritonPcmPhase::Armed => {
-                if self.feedback_error {
-                    let _ = self.write_config(hid, handle, 1);
-                    self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
-                    self.pending.clear();
-                    self.feedback_error = false;
-                    tracing::warn!("Steam Controller PCM feedback reported overrun, stop or configuration failure");
-                    return;
-                }
-                let feedback_fresh = self.feedback_seen
-                    && self.feedback_last.is_some_and(|last| now.saturating_duration_since(last) < Duration::from_millis(100));
-                let requested_by_device = self.feedback_need_more[0] || self.feedback_need_more[1];
-                let mut sent = 0;
-                while now.saturating_duration_since(self.last_packet) >= self.packet_period
-                    && (!feedback_fresh || requested_by_device)
-                    && sent < 4
-                {
+                // Use a monotonic fixed-rate pacer. Do not read 0x44 from this
+                // second HID handle: doing so can consume controller input
+                // reports that SDL is reading on its own handle. The reverse-
+                // engineered status report is not required for the 0x88 stream.
+                // Submit at most one packet per 1 ms SDL tick to avoid bursts.
+                if now.saturating_duration_since(self.last_packet) >= self.packet_period {
                     let report = self.packet();
                     // SAFETY: the handle and fixed-size 0x88 report belong to this SDL thread.
                     let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
                     if !hid_write_succeeded(written, report.len()) {
                         let _ = self.write_config(hid, handle, 1);
                         self.phase = TritonPcmPhase::Backoff(now + RETRY_DELAY);
+                        self.pending.clear();
+                        self.sums = [0.0; 2];
+                        self.decimation_count = 0;
                         tracing::warn!(written, "Steam Controller PCM: HID output failed; stream stopped");
-                        break;
+                    } else {
+                        // Anchor the next interval to this send attempt. If
+                        // the thread was delayed, do not burst through old deadlines.
+                        self.last_packet = now;
                     }
-                    self.last_packet += self.packet_period;
-                    self.feedback_need_more = [false; 2];
-                    sent += 1;
                 }
             }
             TritonPcmPhase::Disarmed => {}
@@ -1052,11 +1004,9 @@ impl TritonPcmState {
         }
         self.phase = TritonPcmPhase::Disarmed;
         self.pending.clear();
+        self.sums = [0.0; 2];
+        self.decimation_count = 0;
         self.last_content = None;
-        self.feedback_seen = false;
-        self.feedback_need_more = [false; 2];
-        self.feedback_error = false;
-        self.feedback_last = None;
     }
 }
 
@@ -1621,15 +1571,33 @@ mod tests {
     }
 
     #[test]
-    fn triton_pcm_feedback_requests_control_the_packet_pacer() {
-        let mut pcm = TritonPcmState::new(false);
-        pcm.record_feedback(0, 0x08); // left actuator has enough buffered data
-        assert!(pcm.feedback_seen);
-        assert!(!pcm.feedback_need_more[0]);
-        pcm.record_feedback(1, 0x04); // right actuator needs more data
-        assert!(pcm.feedback_need_more[1]);
-        pcm.record_feedback(0, 0x01); // overrun is a hard stream fault
-        assert!(pcm.feedback_error);
+    fn triton_pcm_config_targets_both_grips_and_uses_transport_mode() {
+        let usb = TritonPcmState::new(false);
+        assert_eq!(usb.config_report(1), [0x86, 1, 2, 0]);
+        assert_eq!(usb.config_report(2), [0x86, 2, 2, 0]);
+
+        let puck = TritonPcmState::new(true);
+        assert_eq!(puck.config_report(1), [0x86, 1, 2, 0]);
+        assert_eq!(puck.config_report(2), [0x86, 2, 2, 8]);
+    }
+
+    #[test]
+    fn triton_pcm_packet_keeps_left_and_right_channels_in_separate_regions() {
+        let mut usb = TritonPcmState::new(false);
+        usb.pending.push_back([0x1234, -0x1234]);
+        let report = usb.packet();
+        assert_eq!(report[0], 0x88);
+        assert_eq!(report[1], 30);
+        assert_eq!(&report[2..4], &0x1234_i16.to_le_bytes());
+        assert_eq!(&report[33..35], &(-0x1234_i16).to_le_bytes());
+
+        let mut puck = TritonPcmState::new(true);
+        puck.pending.push_back([0x1234, -0x1234]);
+        let report = puck.packet();
+        assert_eq!(report[0], 0x88);
+        assert_eq!(report[1], 31);
+        assert_eq!(report[2], linear_to_mulaw(0x1234));
+        assert_eq!(report[33], linear_to_mulaw(-0x1234));
     }
 
     #[test]

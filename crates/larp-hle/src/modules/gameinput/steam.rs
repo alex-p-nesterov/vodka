@@ -28,7 +28,8 @@ const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 80;
 /// Enabled by default; the launcher exposes a switch to disable trackpad feedback.
 const HAPTICS_ENABLED_BY_DEFAULT: bool = true;
-const PCM_INPUT_CAPACITY: usize = 24_000;
+/// 100 ms at the 48 kHz mixer rate; keep source-side latency bounded.
+const PCM_INPUT_CAPACITY: usize = 4_800;
 static PCM_BRIDGE_REQUESTED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
     env_bool("LARP_STEAM_PCM_BRIDGE", false)
 });
@@ -1222,6 +1223,26 @@ mod tests {
         assert!(!is_device(0x28DE, 0x1303)); // Bluetooth is outside the USB/Puck first stage.
         assert!(!is_device(0x054C, 0x1302));
         assert!(!is_device(0x28DE, 0x1205));
+    }
+
+    #[test]
+    fn pcm_input_queue_sanitizes_samples_and_drops_oldest_at_capacity() {
+        clear_pcm_samples();
+        set_pcm_consumer_active(true);
+
+        push_pcm_samples(&[f32::NAN, 2.0], &[-2.0, f32::INFINITY]);
+        assert_eq!(take_pcm_samples(2), vec![[0.0, -1.0], [1.0, 0.0]]);
+
+        let count = PCM_INPUT_CAPACITY + 1;
+        let left: Vec<f32> = (0..count).map(|index| index as f32 / count as f32).collect();
+        let right: Vec<f32> = left.iter().map(|sample| -*sample).collect();
+        push_pcm_samples(&left, &right);
+        let queued = take_pcm_samples(count);
+        assert_eq!(queued.len(), PCM_INPUT_CAPACITY);
+        assert_eq!(queued[0], [left[1], right[1]]);
+
+        set_pcm_consumer_active(false);
+        assert!(take_pcm_samples(1).is_empty());
     }
 
     #[test]

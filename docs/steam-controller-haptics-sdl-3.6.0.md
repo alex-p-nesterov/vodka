@@ -28,8 +28,8 @@ Included scope:
 5. Add Grip Rumble controls, accelerometer shake input, and diagnostic
    0x81/0x83/0x84/0x85 output reports without requiring SDL 3.6.0.
 6. Add an opt-in DualSense PadHaptics-to-Triton internal-motor PCM bridge using
-   0x86/0x88 and 0x44 feedback pacing; keep it experimental and disabled by
-   default.
+   0x86/0x88 and monotonic transport-rate pacing; do not read 0x44 from the
+   secondary HID handle. Keep the bridge experimental and disabled by default.
 
 ## SDL pin and release status
 
@@ -108,7 +108,8 @@ responded.
 - [ ] Confirm the accelerometer shake action is quiet at rest and triggers only
       on deliberate movement.
 - [ ] Enable the PCM bridge and confirm 0x86 configures INT_BOTH in mode 0,
-      0x44 feedback paces output, and 0x88 reaches only the internal motors.
+      0x88 respects a nominal 1.875 ms minimum packet interval without catch-up bursts,
+      and only the internal motors respond.
 - [ ] Confirm PCM stops after the idle hangover, mute, disconnect and process exit.
 - [ ] Confirm the right trigger click does not activate gyro.
 - [ ] Confirm reconnect does not leave a motor active.
@@ -119,8 +120,8 @@ responded.
 - [ ] Confirm the correct device collection is used.
 - [ ] Confirm short haptic reports reach the intended trackpad.
 - [ ] Confirm PCM configures INT_BOTH in mode 8 (8 kHz G.711 mu-law).
-- [ ] Confirm 0x44 feedback is received without overrun/underrun and 0x88 packets
-      reach the internal motors.
+- [ ] Confirm 0x88 respects a nominal 3.875 ms minimum packet interval and
+      packets reach the internal motors without audible gaps or stale playback.
 - [ ] Confirm reconnect and stop behavior.
 
 ### Regression
