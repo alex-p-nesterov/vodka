@@ -29,7 +29,7 @@ use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
 };
@@ -478,11 +478,18 @@ impl Api {
                 std::io::Error::last_os_error()
             ));
         }
-        let api = Api::bind(|name| {
+        let api = match Api::bind(|name| {
             // SAFETY: a loaded module and a terminated name.
             unsafe { GetProcAddress(module, name.as_ptr().cast()) }
                 .ok_or_else(|| format!("{} has no {}", path.display(), name.to_string_lossy()))
-        })?;
+        }) {
+            Ok(api) => api,
+            Err(error) => {
+                // SAFETY: this module was loaded above and no API was retained.
+                unsafe { FreeLibrary(module) };
+                return Err(error);
+            }
+        };
         Ok((api, path))
     }
 
