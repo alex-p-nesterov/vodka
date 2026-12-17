@@ -363,6 +363,11 @@ impl Processor {
         }
 
         let mut haptics = Haptics::default();
+        // Camera control on the right pad suppresses all trackpad haptics,
+        // including left-pad clicks/sectors, for the duration of that touch.
+        let left_haptics_allowed = settings.haptics_enabled
+            && settings.left_haptics_enabled
+            && !(settings.right_enabled && input.right.down);
         if !settings.left_enabled {
             self.left_analog_reset();
             self.left_direction = None;
@@ -372,7 +377,7 @@ impl Processor {
                 LeftMode::Dpad => {
                     self.left_analog_reset();
                     let clicking = input.left.down && input.left_click;
-                    if settings.haptics_enabled && settings.left_haptics_enabled {
+                    if left_haptics_allowed {
                         if clicking && !self.left_clicking {
                             haptics.left = Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB));
                         } else if !clicking && self.left_clicking {
@@ -393,8 +398,7 @@ impl Processor {
                                 .is_none_or(|last| self.tick.saturating_sub(last) >= SLIDE_HAPTIC_INTERVAL_TICKS);
                             if sector_changed
                                 && sector_haptic_ready
-                                && settings.haptics_enabled
-                                && settings.left_haptics_enabled
+                                && left_haptics_allowed
                             {
                                 // A sector transition is deliberately much
                                 // weaker than the physical click/release, and
@@ -412,7 +416,7 @@ impl Processor {
                 LeftMode::Analog => {
                     self.left_direction = None;
                     let clicking = input.left.down && input.left_click;
-                    if settings.haptics_enabled && settings.left_haptics_enabled {
+                    if left_haptics_allowed {
                         if clicking && !self.left_clicking {
                             haptics.left = Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB));
                         } else if !clicking && self.left_clicking {
@@ -948,6 +952,29 @@ mod tests {
 
         let stationary = processor.update(input, PadState::default(), s);
         assert_eq!(stationary.haptics, Haptics::default());
+    }
+
+    #[test]
+    fn right_camera_touch_suppresses_haptics_from_both_trackpads() {
+        let mut processor = Processor::default();
+        let mut input = Input {
+            left: Touch { down: true, x: 0.9, y: 0.5 },
+            left_click: true,
+            right: Touch { down: true, x: 0.5, y: 0.5 },
+            ..Default::default()
+        };
+
+        let touched = processor.update(input, PadState::default(), settings());
+        assert_eq!(touched.haptics, Haptics::default());
+
+        // The left D-pad sector changes at the same time that the right pad
+        // moves the camera: neither touchpad may emit a haptic event.
+        input.left.x = 0.5;
+        input.left.y = 0.1;
+        input.right.x += 0.02;
+        let camera = processor.update(input, PadState::default(), settings());
+        assert_ne!(camera.mouse_delta, [0, 0], "right-pad camera input remains active");
+        assert_eq!(camera.haptics, Haptics::default());
     }
 
     #[test]

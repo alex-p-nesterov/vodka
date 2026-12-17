@@ -168,7 +168,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'steamHaptics',
     label: 'Steam Controller Trackpad Haptics',
-    description: 'Enable left-pad click/sector feedback; right-pad camera movement is intentionally silent. Physical output is still experimental.',
+    description: 'Enable left-pad click/sector feedback; both touchpads are silent while the right pad is touched for camera control. Physical output is still experimental.',
     control: 'toggle',
   },
   {

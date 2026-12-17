@@ -59,8 +59,8 @@ The relevant switches are independent:
 
 **Trackpad Haptic Intensity** uses +50% as the neutral point (no gain change).
 The selectable range remains -10% to +100% in 10% steps. Right-pad camera
-movement is intentionally silent; click and sector feedback remain on the
-left pad only.
+movement is intentionally silent; left click and sector feedback remain
+available when the right pad is not active.
 
 The input settings on this page also include left-pad mode and sensitivity,
 right-pad camera sensitivity, gyro settings and rear-paddle assignments.
@@ -148,8 +148,8 @@ vector. The left-pad mapper can be disabled independently.
 
 The right pad generates relative camera input. The first contact establishes
 a baseline; it does not create a jump. Lifting the finger clears the baseline.
-The right pad does not move the Windows desktop cursor and does not emit
-trackpad haptic ticks during camera movement.
+The right pad does not move the Windows desktop cursor. While the right pad is
+touched for camera control, haptics from both touchpads are suppressed.
 
 The gyro integrates timestamped angular-velocity samples. The first sample
 establishes a baseline; repeated/older timestamps are ignored; very short
