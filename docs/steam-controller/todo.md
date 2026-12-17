@@ -133,22 +133,7 @@ Required work:
 4. Add Linux CI and hardware tests, including disconnect/reconnect and
    permissions-denied behavior.
 
-### 4. Frequency-aware trigger-tone mapping — optional
-
-The current native vibration adapter uses a fixed 185 Hz Triton carrier and
-does not preserve the source frequency field.
-
-Before changing this:
-
-1. Establish the meaning/range of the Triton `0x83` frequency field from
-   protocol evidence and hardware experiments.
-2. Define a bounded, deterministic source-to-carrier mapping.
-3. Verify that changing carrier frequency produces a useful physical result
-   on each supported transport.
-4. Add encoder and conversion tests for boundaries, invalid values and
-   fallback behavior.
-
-### 5. Per-device output diagnostics — optional
+### 4. Per-device output diagnostics — optional
 
 Current failure reporting is intentionally small and rate-limited.
 
@@ -160,7 +145,7 @@ If field debugging requires more detail:
 3. Keep diagnostics non-blocking and owned by the SDL polling thread.
 4. Test counter reset and device replacement behavior.
 
-### 6. Broader SDL version support — optional
+### 5. Broader SDL version support — optional
 
 The supported runtime remains exactly SDL 3.4.20. Supporting a newer release
 requires an explicit compatibility change:
@@ -181,6 +166,9 @@ requires an explicit compatibility change:
 - **PCM streaming (`0x86`/`0x88`):** not implemented as part of this 1.0
   scope. The 1.0 output paths are SDL rumble and the short HID haptic reports
   documented in [haptics.md](haptics.md).
+- **Native vibration frequency passthrough:** the Steam adapter uses a fixed
+  185 Hz carrier. Preserving the source frequency is not promised by 1.0 and
+  is not currently scheduled.
 - **Diagnostic report families:** alternate encoders `0x81`, `0x84` and
   `0x85` are not launcher features. Do not promote them without a defined
   user-facing effect and protocol validation.
