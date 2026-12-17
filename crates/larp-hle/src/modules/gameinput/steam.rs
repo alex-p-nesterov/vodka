@@ -22,6 +22,7 @@ const HAPTIC_COMMAND_CLICK: u8 = 0x02;
 const HAPTIC_CLICK_GAIN_DB: i8 = -14;
 const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
+const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
 const HAPTIC_INTENSITY_NEUTRAL_PERCENT: i16 = 50;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 16;
 /// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
@@ -133,6 +134,7 @@ pub(super) struct Settings {
     haptics_enabled: bool,
     pub(super) haptic_intensity_percent: i16,
     left_haptics_enabled: bool,
+    right_haptics_enabled: bool,
     pub grip_rumble_enabled: bool,
     pub grip_rumble_intensity_percent: i16,
     pub haptic_report: HapticReportKind,
@@ -172,6 +174,7 @@ impl Settings {
             haptics_enabled: env_bool("LARP_STEAM_HAPTICS", HAPTICS_ENABLED_BY_DEFAULT),
             haptic_intensity_percent: env_float("LARP_STEAM_HAPTIC_INTENSITY", 50.0, -10.0, 100.0).round() as i16,
             left_haptics_enabled: env_bool("LARP_STEAM_LEFT_HAPTICS", true),
+            right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
             grip_rumble_enabled: env_bool("LARP_STEAM_GRIP_RUMBLE", true),
             grip_rumble_intensity_percent: env_float("LARP_STEAM_GRIP_RUMBLE_INTENSITY", 100.0, 0.0, 200.0).round() as i16,
             haptic_report: HapticReportKind::from_env(),
@@ -307,8 +310,49 @@ impl HapticEffect {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Haptics {
-    /// Finite click/sector effect for the left touchpad; camera movement is silent.
+    /// Physical click/release feedback for the left touchpad only.
     pub left: Option<HapticEffect>,
+    /// Sparse movement texture for right-pad camera control.
+    pub right: Option<HapticEffect>,
+}
+
+#[derive(Default)]
+struct SlideFeedback {
+    touching: bool,
+    anchor: [f32; 2],
+    last_tick: Option<u64>,
+}
+
+impl SlideFeedback {
+    /// Initial contact establishes a baseline; only actual right-pad movement emits a tick.
+    fn update(&mut self, touch: Touch, tick: u64) -> bool {
+        if !touch.down || !touch.x.is_finite() || !touch.y.is_finite() {
+            self.touching = false;
+            return false;
+        }
+        let position = [touch.x, touch.y];
+        if !self.touching {
+            self.touching = true;
+            self.anchor = position;
+            return false;
+        }
+        let dx = position[0] - self.anchor[0];
+        let dy = position[1] - self.anchor[1];
+        if dx * dx + dy * dy < SLIDE_HAPTIC_DISTANCE * SLIDE_HAPTIC_DISTANCE {
+            return false;
+        }
+        self.anchor = position;
+        if self.last_tick.is_some_and(|last| tick.saturating_sub(last) < SLIDE_HAPTIC_INTERVAL_TICKS) {
+            return false;
+        }
+        self.last_tick = Some(tick);
+        true
+    }
+
+    fn reset(&mut self) {
+        self.touching = false;
+        self.anchor = [0.0; 2];
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -324,9 +368,9 @@ pub(super) struct Processor {
     left_origin: [f32; 2],
     left_direction: Option<u8>,
     left_clicking: bool,
-    last_sector_haptic_tick: Option<u64>,
     right_touching: bool,
     right_previous: [f32; 2],
+    right_slide: SlideFeedback,
     tick: u64,
     mouse_fraction: [f32; 2],
     last_gyro_sample_ns: Option<u64>,
@@ -363,11 +407,8 @@ impl Processor {
         }
 
         let mut haptics = Haptics::default();
-        // Camera control on the right pad suppresses all trackpad haptics,
-        // including left-pad clicks/sectors, for the duration of that touch.
-        let left_haptics_allowed = settings.haptics_enabled
-            && settings.left_haptics_enabled
-            && !(settings.right_enabled && input.right.down);
+        // Left-pad physical clicks remain tactile independently of camera movement.
+        let left_haptics_allowed = settings.haptics_enabled && settings.left_haptics_enabled;
         if !settings.left_enabled {
             self.left_analog_reset();
             self.left_direction = None;
@@ -393,19 +434,7 @@ impl Processor {
                             settings.left_deadzone.min(0.35),
                             self.left_direction,
                         ) {
-                            let sector_changed = self.left_direction.is_some_and(|previous| previous != sector);
-                            let sector_haptic_ready = self.last_sector_haptic_tick
-                                .is_none_or(|last| self.tick.saturating_sub(last) >= SLIDE_HAPTIC_INTERVAL_TICKS);
-                            if sector_changed
-                                && sector_haptic_ready
-                                && left_haptics_allowed
-                            {
-                                // A sector transition is deliberately much
-                                // weaker than the physical click/release, and
-                                // secondary ticks share the movement cooldown.
-                                haptics.left = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
-                                self.last_sector_haptic_tick = Some(self.tick);
-                            }
+                            // Direction changes are input only; left-pad movement is silent.
                             self.left_direction = Some(sector);
                             pad.buttons |= direction_buttons(sector);
                         }
@@ -460,9 +489,16 @@ impl Processor {
             }
             self.right_touching = true;
             self.right_previous = [input.right.x, input.right.y];
+            if settings.haptics_enabled
+                && settings.right_haptics_enabled
+                && self.right_slide.update(input.right, self.tick)
+            {
+                haptics.right = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
+            }
         } else {
             self.right_touching = false;
             self.right_previous = [0.0; 2];
+            self.right_slide.reset();
         }
 
         let gyro_active = settings.gyro_enabled
@@ -662,6 +698,7 @@ mod tests {
             haptics_enabled: true,
             haptic_intensity_percent: 50,
             left_haptics_enabled: true,
+            right_haptics_enabled: true,
             gyro_enabled: true,
             gyro_sensitivity: 5.0,
             gyro_deadzone: 0.0,
@@ -865,116 +902,62 @@ mod tests {
     }
 
     #[test]
-    fn dpad_haptics_fire_on_click_release_and_sector_change_only() {
+    fn left_pad_haptics_are_click_and_release_only_even_during_camera_control() {
         let mut processor = Processor::default();
-        let s = settings();
+        let mut input = Input {
+            left: Touch { down: true, x: 0.9, y: 0.5 },
+            right: Touch { down: true, x: 0.5, y: 0.5 },
+            ..Default::default()
+        };
+        let touched = processor.update(input, PadState::default(), settings());
+        assert_eq!(touched.haptics, Haptics::default());
 
-        let pressed = processor.update(input_at(0.0, true), PadState::default(), s);
+        input.left_click = true;
+        let pressed = processor.update(input, PadState::default(), settings());
         assert_eq!(pressed.haptics.left, Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB)));
+        assert_eq!(pressed.haptics.right, None);
 
-        let held_same_sector = processor.update(input_at(0.0, true), PadState::default(), s);
-        assert_eq!(held_same_sector.haptics.left, None);
+        input.left.x = 0.5;
+        input.left.y = 0.1;
+        input.right.x += 0.02;
+        let moved = processor.update(input, PadState::default(), settings());
+        assert_ne!(moved.mouse_delta, [0, 0]);
+        assert_eq!(moved.haptics.left, None, "left-pad sector movement is silent");
+        assert_eq!(moved.haptics.right, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
 
-        let changed = processor.update(
-            input_at(std::f32::consts::FRAC_PI_2, true),
-            PadState::default(),
-            s,
-        );
-        assert_eq!(changed.haptics.left, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
-
-        let released = processor.update(
-            input_at(std::f32::consts::FRAC_PI_2, false),
-            PadState::default(),
-            s,
-        );
+        input.left_click = false;
+        let released = processor.update(input, PadState::default(), settings());
         assert_eq!(released.haptics.left, Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB)));
     }
 
     #[test]
-    fn dpad_sector_haptics_are_rate_limited_but_direction_input_is_not() {
+    fn right_camera_slide_emits_rate_limited_haptics_only_on_right() {
         let mut processor = Processor::default();
-        let s = settings();
-
-        let first = processor.update(input_at(0.0, true), PadState::default(), s);
-        assert_eq!(first.pad.buttons, RIGHT);
-        assert_eq!(first.haptics.left, Some(HapticEffect::click(HAPTIC_CLICK_GAIN_DB)));
-
-        let second = processor.update(
-            input_at(std::f32::consts::FRAC_PI_2, true),
-            PadState::default(),
-            s,
-        );
-        assert_eq!(second.pad.buttons, UP);
-        assert_eq!(second.haptics.left, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
-
-        let third = processor.update(
-            input_at(std::f32::consts::PI, true),
-            PadState::default(),
-            s,
-        );
-        assert_eq!(third.pad.buttons, LEFT);
-        assert_eq!(third.haptics.left, None);
-
-        for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
-            let out = processor.update(input_at(std::f32::consts::PI, true), PadState::default(), s);
-            assert_eq!(out.haptics.left, None);
-        }
-
-        let after_cooldown = processor.update(
-            input_at(std::f32::consts::PI * 1.5, true),
-            PadState::default(),
-            s,
-        );
-        assert_eq!(after_cooldown.pad.buttons, DOWN);
-        assert_eq!(
-            after_cooldown.haptics.left,
-            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
-        );
-    }
-
-    #[test]
-    fn camera_slide_does_not_emit_trackpad_haptics() {
-        let mut processor = Processor::default();
-        let mut s = settings();
-        s.left_mode = LeftMode::Analog;
         let mut input = Input {
+            left: Touch { down: true, x: 0.5, y: 0.5 },
             right: Touch { down: true, x: 0.5, y: 0.5 },
             ..Default::default()
         };
-
-        let touched = processor.update(input, PadState::default(), s);
-        assert_eq!(touched.haptics, Haptics::default());
-
-        input.right.x += 0.02;
-        let moved = processor.update(input, PadState::default(), s);
-        assert_ne!(moved.mouse_delta, [0, 0], "right-pad camera input remains active");
-        assert_eq!(moved.haptics, Haptics::default());
-
-        let stationary = processor.update(input, PadState::default(), s);
-        assert_eq!(stationary.haptics, Haptics::default());
-    }
-
-    #[test]
-    fn right_camera_touch_suppresses_haptics_from_both_trackpads() {
-        let mut processor = Processor::default();
-        let mut input = Input {
-            left: Touch { down: true, x: 0.9, y: 0.5 },
-            left_click: true,
-            right: Touch { down: true, x: 0.5, y: 0.5 },
-            ..Default::default()
-        };
-
         let touched = processor.update(input, PadState::default(), settings());
         assert_eq!(touched.haptics, Haptics::default());
 
-        // The left D-pad sector changes at the same time that the right pad
-        // moves the camera: neither touchpad may emit a haptic event.
-        input.left.x = 0.5;
-        input.left.y = 0.1;
+        input.left.x += 0.02;
         input.right.x += 0.02;
-        let camera = processor.update(input, PadState::default(), settings());
-        assert_ne!(camera.mouse_delta, [0, 0], "right-pad camera input remains active");
-        assert_eq!(camera.haptics, Haptics::default());
+        let moved = processor.update(input, PadState::default(), settings());
+        assert_eq!(moved.haptics.left, None);
+        assert_eq!(moved.haptics.right, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
+
+        input.right.x += 0.02;
+        let throttled = processor.update(input, PadState::default(), settings());
+        assert_eq!(throttled.haptics.right, None);
+        for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
+            assert_eq!(processor.update(input, PadState::default(), settings()).haptics.right, None);
+        }
+        input.right.x += 0.02;
+        assert_eq!(
+            processor.update(input, PadState::default(), settings()).haptics.right,
+            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
+        );
     }
 
     #[test]
