@@ -1687,7 +1687,7 @@ export default {
   "Steam Controller 2026": "Steam Controller 2026",
   "Enable the SDL3 input mapper for Valve Triton controllers. Steam Client is not required at runtime.": "Включает обработчик ввода SDL3 для контроллера Valve Triton. Клиент Steam не требуется во время игры.",
   "Steam Controller Trackpad Haptics": "Тактильная отдача тачпада Steam Controller",
-  "Enable left-pad click/sector feedback; both touchpads are silent while the right pad is touched for camera control. Physical output is still experimental.": "Включает тактильную отдачу при нажатии и смене сектора левой панели; во время управления камерой обе панели бесшумны. Физический вывод всё ещё экспериментальный.",
+  "Left pad: physical click/release only. Right pad: sparse haptic ticks while moving the camera. Physical output is still experimental.": "Левая панель: отдача только при физическом нажатии и отпускании. Правая: тактильные импульсы при движении камеры. Физический вывод всё ещё экспериментальный.",
   "Trackpad Haptic Intensity": "Интенсивность тактильной отдачи тачпада",
   "Neutral at +50%; selectable values remain -10% to +100% in 10% steps.": "Нейтральное значение — +50%; диапазон выбора остаётся от −10% до +100% с шагом 10%.",
   "+50% (neutral)": "+50% (нейтральное значение)",
