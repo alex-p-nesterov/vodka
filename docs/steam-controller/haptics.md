@@ -48,7 +48,7 @@ The mapper emits sparse semantic events, not continuous rumble:
 |---|---|---:|
 | Left-pad physical click pressed | Click | -14 dB |
 | Left-pad physical click released | Click | -14 dB |
-| D-pad sector changes while clicked | Tick | -3 dB |
+| D-pad sector changes while clicked | None | — |
 | Left analog pad moves | None | — |
 | Right camera pad moves | None | — |
 | Initial contact without movement | None | — |
