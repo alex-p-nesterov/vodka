@@ -84,24 +84,24 @@ are not necessarily active simultaneously: each backend still requires its
 own device, route and settings. A successful HID write is not evidence that
 the expected physical actuator responded. USB and Puck hardware validation
 remains outstanding; see
-[`steam-controller-haptics-roadmap.md`](steam-controller-haptics-roadmap.md)
+[`steam-controller-haptics-roadmap.md`](haptics.md)
 for the current validation checklist and evidence boundary.
 
 The shared GameInput entry points and routing are in
-[\`gameinput.rs\`](../crates/larp-hle/src/modules/gameinput.rs). The global mute
+[\`gameinput.rs\`](../../crates/larp-hle/src/modules/gameinput.rs). The global mute
 and generation token are in
-[\`feedback.rs\`](../crates/larp-hle/src/modules/gameinput/feedback.rs).
+[\`feedback.rs\`](../../crates/larp-hle/src/modules/gameinput/feedback.rs).
 
 DualSense capture, trigger state and HID output are in
-[\`playstation.rs\`](../crates/larp-hle/src/modules/gameinput/playstation.rs)
-and [\`ps5_trigger.rs\`](../crates/larp-hle/src/modules/gameinput/ps5_trigger.rs).
+[\`playstation.rs\`](../../crates/larp-hle/src/modules/gameinput/playstation.rs)
+and [\`ps5_trigger.rs\`](../../crates/larp-hle/src/modules/gameinput/ps5_trigger.rs).
 The DualSense PadHaptics hook and WASAPI player are in
-[\`haptics.rs\`](../crates/larp-hle/src/modules/gameinput/haptics.rs).
+[\`haptics.rs\`](../../crates/larp-hle/src/modules/gameinput/haptics.rs).
 
 Steam semantic events, trigger levels and its PCM producer queue are in
-[\`steam.rs\`](../crates/larp-hle/src/modules/gameinput/steam.rs). SDL device
+[\`steam.rs\`](../../crates/larp-hle/src/modules/gameinput/steam.rs). SDL device
 ownership, report encoders, per-pad state, rumble, trigger tone and PCM output
-are in [\`sdl.rs\`](../crates/larp-hle/src/modules/gameinput/sdl.rs).
+are in [\`sdl.rs\`](../../crates/larp-hle/src/modules/gameinput/sdl.rs).
 
 ### Existing shared behaviour
 
