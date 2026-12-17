@@ -796,6 +796,17 @@ mod tests {
     }
 
     #[test]
+    fn left_touchpad_click_is_owned_only_when_mapper_and_left_pad_are_enabled() {
+        let mut s = settings();
+        assert!(s.left_touchpad_mapper_enabled());
+        s.left_enabled = false;
+        assert!(!s.left_touchpad_mapper_enabled());
+        s.left_enabled = true;
+        s.enabled = false;
+        assert!(!s.left_touchpad_mapper_enabled());
+    }
+
+    #[test]
     fn haptics_are_disabled_by_default_and_can_be_enabled_explicitly() {
         assert!(!parse_bool(None, HAPTICS_ENABLED_BY_DEFAULT));
         assert!(!parse_bool(Some("0"), HAPTICS_ENABLED_BY_DEFAULT));
