@@ -1724,4 +1724,11 @@ export default {
   "Left Lower Paddle": "Лепесток слева снизу",
   "Right Upper Paddle": "Лепесток справа сверху",
   "Right Lower Paddle": "Лепесток справа снизу",
+  "Enable Steam Controller 2026 first.": "Сначала включите Steam Controller 2026.",
+  "Enable Trackpad Haptics to adjust intensity.": "Включите тактильную отдачу тачпада, чтобы изменить интенсивность.",
+  "Enable Grip Rumble to adjust intensity.": "Включите отдачу моторов рукояток, чтобы изменить интенсивность.",
+  "Enable the left touchpad to configure these options.": "Включите левый тачпад, чтобы настроить эти параметры.",
+  "Select Analog Stick mode to configure these options.": "Выберите аналоговый режим, чтобы настроить эти параметры.",
+  "Enable Right Touchpad Camera to adjust sensitivity.": "Включите управление камерой правым тачпадом, чтобы изменить чувствительность.",
+  "Enable Gyroscope Camera to configure these options.": "Включите управление камерой гироскопом, чтобы настроить эти параметры.",
 } satisfies Record<string, string>
