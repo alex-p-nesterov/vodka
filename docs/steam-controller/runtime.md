@@ -1,7 +1,7 @@
 # Steam Controller (2026): SDL runtime and compatibility
 
 **Status snapshot:** 2026-12-17  
-**Development branch:** `release-candidate/steamcontroller-2`
+**Development branch:** `release-candidate/steamcontroller-3`
 
 This page documents the only SDL runtime supported by the Steam Controller
 path in this branch, its input mapping and its output transport.
