@@ -57,9 +57,10 @@ The relevant switches are independent:
 | **Steam Controller Trackpad Haptics** | Enables discrete trackpad click/tick feedback | Off |
 | **Steam Controller Trigger Haptics** | Routes the game's separate L2/R2 rumble channels to the matching grip-side haptic actuator | Off |
 
-**Trackpad Haptic Intensity** adjusts the relative level of the discrete
-trackpad effects. Its default is +10%; 0% leaves the baseline gain unchanged.
-The selectable range is -10% to +100% in 10% steps.
+**Trackpad Haptic Intensity** uses +50% as the neutral point (no gain change).
+The selectable range remains -10% to +100% in 10% steps. Right-pad camera
+movement is intentionally silent; click and sector feedback remain on the
+left pad only.
 
 The input settings on this page also include left-pad mode and sensitivity,
 right-pad camera sensitivity, gyro settings and rear-paddle assignments.
@@ -147,7 +148,8 @@ vector. The left-pad mapper can be disabled independently.
 
 The right pad generates relative camera input. The first contact establishes
 a baseline; it does not create a jump. Lifting the finger clears the baseline.
-The right pad does not move the Windows desktop cursor.
+The right pad does not move the Windows desktop cursor and does not emit
+trackpad haptic ticks during camera movement.
 
 The gyro integrates timestamped angular-velocity samples. The first sample
 establishes a baseline; repeated/older timestamps are ignored; very short

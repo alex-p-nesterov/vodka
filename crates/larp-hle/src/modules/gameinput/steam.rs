@@ -22,7 +22,7 @@ const HAPTIC_COMMAND_CLICK: u8 = 0x02;
 const HAPTIC_CLICK_GAIN_DB: i8 = -14;
 const HAPTIC_RELEASE_GAIN_DB: i8 = -14;
 const HAPTIC_SUBTLE_GAIN_DB: i8 = -3;
-const SLIDE_HAPTIC_DISTANCE: f32 = 0.006;
+const HAPTIC_INTENSITY_NEUTRAL_PERCENT: i16 = 50;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 16;
 /// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
 const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
@@ -133,7 +133,6 @@ pub(super) struct Settings {
     haptics_enabled: bool,
     pub(super) haptic_intensity_percent: i16,
     left_haptics_enabled: bool,
-    right_haptics_enabled: bool,
     pub grip_rumble_enabled: bool,
     pub grip_rumble_intensity_percent: i16,
     pub haptic_report: HapticReportKind,
@@ -171,16 +170,15 @@ impl Settings {
             right_enabled: env_bool("LARP_STEAM_RIGHT_ENABLED", true),
             right_sensitivity: env_float("LARP_STEAM_RIGHT_SENSITIVITY", 1400.0, 100.0, 6000.0),
             haptics_enabled: env_bool("LARP_STEAM_HAPTICS", HAPTICS_ENABLED_BY_DEFAULT),
-            haptic_intensity_percent: env_float("LARP_STEAM_HAPTIC_INTENSITY", 10.0, -10.0, 100.0).round() as i16,
+            haptic_intensity_percent: env_float("LARP_STEAM_HAPTIC_INTENSITY", 50.0, -10.0, 100.0).round() as i16,
             left_haptics_enabled: env_bool("LARP_STEAM_LEFT_HAPTICS", true),
-            right_haptics_enabled: env_bool("LARP_STEAM_RIGHT_HAPTICS", true),
             grip_rumble_enabled: env_bool("LARP_STEAM_GRIP_RUMBLE", true),
             grip_rumble_intensity_percent: env_float("LARP_STEAM_GRIP_RUMBLE_INTENSITY", 100.0, 0.0, 200.0).round() as i16,
             haptic_report: HapticReportKind::from_env(),
             haptic_script_id: env_string("LARP_STEAM_HAPTIC_SCRIPT").and_then(|v| v.trim().parse::<u8>().ok()).filter(|v| (1..=16).contains(v)).unwrap_or(3),
             trigger_haptics_enabled: env_bool("LARP_STEAM_TRIGGER_HAPTICS", false),
             gyro_enabled: env_bool("LARP_STEAM_GYRO_ENABLED", true),
-            gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 1.0, 0.05, 5.0),
+            gyro_sensitivity: env_float("LARP_STEAM_GYRO_SENSITIVITY", 5.0, 0.05, 5.0),
             gyro_deadzone: env_float("LARP_STEAM_GYRO_DEADZONE", 0.025, 0.0, 0.5),
             gyro_invert_x: env_bool("LARP_STEAM_GYRO_INVERT_X", false),
             gyro_invert_y: env_bool("LARP_STEAM_GYRO_INVERT_Y", false),
@@ -204,8 +202,7 @@ impl Settings {
     }
 
     pub fn haptics_enabled(&self) -> bool {
-        self.enabled && self.haptics_enabled
-            && (self.left_haptics_enabled || self.right_haptics_enabled)
+        self.enabled && self.haptics_enabled && self.left_haptics_enabled
     }
 
     pub fn accelerometer_enabled(&self) -> bool {
@@ -297,10 +294,12 @@ impl HapticEffect {
         Self { command: HAPTIC_COMMAND_CLICK, gain_db }
     }
 
-    /// Apply a relative amplitude percentage as a decibel offset. The
-    /// Triton command accepts integer dB, so round to the nearest dB.
+    /// The +50% setting is the neutral point (no amplitude change).
+    /// Values below/above it scale the baseline amplitude; the Triton command
+    /// accepts integer dB, so round the converted offset to the nearest dB.
     pub(super) fn with_intensity(self, percent: i16) -> Self {
-        let scale = (1.0 + f32::from(percent.clamp(-10, 100)) / 100.0).max(0.01);
+        let adjustment = percent.clamp(-10, 100) - HAPTIC_INTENSITY_NEUTRAL_PERCENT;
+        let scale = (1.0 + f32::from(adjustment) / 100.0).max(0.01);
         let offset_db = (20.0 * scale.log10()).round() as i8;
         Self { gain_db: self.gain_db.saturating_add(offset_db).clamp(-23, 24), ..self }
     }
@@ -308,10 +307,8 @@ impl HapticEffect {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Haptics {
-    /// Finite effect for the left touchpad; None means no event.
+    /// Finite click/sector effect for the left touchpad; camera movement is silent.
     pub left: Option<HapticEffect>,
-    /// Finite effect for the right touchpad; None means no event.
-    pub right: Option<HapticEffect>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -319,51 +316,6 @@ pub(super) struct Output {
     pub pad: PadState,
     pub mouse_delta: [i32; 2],
     pub haptics: Haptics,
-}
-
-#[derive(Default)]
-struct SlideFeedback {
-    touching: bool,
-    anchor: [f32; 2],
-    last_tick: Option<u64>,
-}
-
-impl SlideFeedback {
-    /// Emit sparse movement texture only after a real displacement. Initial
-    /// contact is a baseline, never a haptic event. Rate-limited opportunities
-    /// are discarded rather than queued for a later burst.
-    fn update(&mut self, touch: Touch, tick: u64) -> bool {
-        if !touch.down || !touch.x.is_finite() || !touch.y.is_finite() {
-            self.touching = false;
-            return false;
-        }
-        let position = [touch.x, touch.y];
-        if !self.touching {
-            self.touching = true;
-            self.anchor = position;
-            return false;
-        }
-
-        let dx = position[0] - self.anchor[0];
-        let dy = position[1] - self.anchor[1];
-        if dx * dx + dy * dy < SLIDE_HAPTIC_DISTANCE * SLIDE_HAPTIC_DISTANCE {
-            return false;
-        }
-
-        // Consume this movement even when rate-limited: this prevents a
-        // stationary finger from receiving a delayed pulse after the cooldown.
-        self.anchor = position;
-        if self.last_tick.is_some_and(|last| tick.saturating_sub(last) < SLIDE_HAPTIC_INTERVAL_TICKS) {
-            return false;
-        }
-        self.last_tick = Some(tick);
-        true
-    }
-
-    fn reset(&mut self) {
-        self.touching = false;
-        self.anchor = [0.0; 2];
-    }
 }
 
 #[derive(Default)]
@@ -375,7 +327,6 @@ pub(super) struct Processor {
     last_sector_haptic_tick: Option<u64>,
     right_touching: bool,
     right_previous: [f32; 2],
-    right_slide: SlideFeedback,
     tick: u64,
     mouse_fraction: [f32; 2],
     last_gyro_sample_ns: Option<u64>,
@@ -505,16 +456,9 @@ impl Processor {
             }
             self.right_touching = true;
             self.right_previous = [input.right.x, input.right.y];
-            if settings.haptics_enabled
-                && settings.right_haptics_enabled
-                && self.right_slide.update(input.right, self.tick)
-            {
-                haptics.right = Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB));
-            }
         } else {
             self.right_touching = false;
             self.right_previous = [0.0; 2];
-            self.right_slide.reset();
         }
 
         let gyro_active = settings.gyro_enabled
@@ -712,9 +656,8 @@ mod tests {
             right_enabled: true,
             right_sensitivity: 1400.0,
             haptics_enabled: true,
-            haptic_intensity_percent: 10,
+            haptic_intensity_percent: 50,
             left_haptics_enabled: true,
-            right_haptics_enabled: true,
             gyro_enabled: true,
             gyro_sensitivity: 1.0,
             gyro_deadzone: 0.0,
@@ -814,16 +757,17 @@ mod tests {
     }
 
     #[test]
-    fn haptic_intensity_is_relative_and_respects_triton_gain_limits() {
+    fn haptic_intensity_uses_plus_50_as_neutral_and_keeps_the_full_range() {
         let click = HapticEffect::click(HAPTIC_CLICK_GAIN_DB);
-        assert_eq!(click.with_intensity(0).gain_db, -14);
-        assert_eq!(click.with_intensity(10).gain_db, -13);
-        assert_eq!(click.with_intensity(-10).gain_db, -15);
-        assert_eq!(click.with_intensity(100).gain_db, -8);
-        assert_eq!(click.with_intensity(500).gain_db, -8);
+        assert_eq!(click.with_intensity(-10).gain_db, -22); // 0.4x baseline
+        assert_eq!(click.with_intensity(40).gain_db, -15);
+        assert_eq!(click.with_intensity(50).gain_db, -14); // neutral
+        assert_eq!(click.with_intensity(60).gain_db, -13);
+        assert_eq!(click.with_intensity(100).gain_db, -10); // 1.5x baseline
+        assert_eq!(click.with_intensity(500).gain_db, -10); // clamped to +100
         let tick = HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB);
-        assert_eq!(tick.with_intensity(0).gain_db, -3);
-        assert_eq!(tick.with_intensity(10).gain_db, -2);
+        assert_eq!(tick.with_intensity(50).gain_db, -3);
+        assert_eq!(tick.with_intensity(100).gain_db, 1);
     }
 
     #[test]
@@ -985,12 +929,11 @@ mod tests {
     }
 
     #[test]
-    fn camera_slide_haptics_are_emitted_only_for_the_right_touchpad() {
+    fn camera_slide_does_not_emit_trackpad_haptics() {
         let mut processor = Processor::default();
         let mut s = settings();
         s.left_mode = LeftMode::Analog;
         let mut input = Input {
-            left: Touch { down: true, x: 0.5, y: 0.5 },
             right: Touch { down: true, x: 0.5, y: 0.5 },
             ..Default::default()
         };
@@ -998,11 +941,10 @@ mod tests {
         let touched = processor.update(input, PadState::default(), s);
         assert_eq!(touched.haptics, Haptics::default());
 
-        input.left.x += 0.02;
         input.right.x += 0.02;
         let moved = processor.update(input, PadState::default(), s);
-        assert_eq!(moved.haptics.left, None);
-        assert_eq!(moved.haptics.right, Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB)));
+        assert_ne!(moved.mouse_delta, [0, 0], "right-pad camera input remains active");
+        assert_eq!(moved.haptics, Haptics::default());
 
         let stationary = processor.update(input, PadState::default(), s);
         assert_eq!(stationary.haptics, Haptics::default());
@@ -1029,56 +971,14 @@ mod tests {
         assert_eq!(released.haptics.left, Some(HapticEffect::click(HAPTIC_RELEASE_GAIN_DB)));
     }
 
-    #[test]
-    fn slide_haptics_are_rate_limited_without_delayed_repeats() {
-        let mut processor = Processor::default();
-        let mut s = settings();
-        s.left_mode = LeftMode::Analog;
-        let mut input = Input {
-            right: Touch { down: true, x: 0.5, y: 0.5 },
-            ..Default::default()
-        };
-        processor.update(input, PadState::default(), s);
-        input.right.x += 0.02;
-        assert_eq!(
-            processor.update(input, PadState::default(), s).haptics.right,
-            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
-        );
-
-        // A second movement inside the cooldown is consumed, not queued.
-        input.right.x += 0.02;
-        assert_eq!(
-            processor.update(input, PadState::default(), s).haptics.right,
-            None
-        );
-        for _ in 0..SLIDE_HAPTIC_INTERVAL_TICKS {
-            assert_eq!(
-                processor.update(input, PadState::default(), s).haptics.right,
-                None
-            );
-        }
-
-        // A new movement after the cooldown can produce the next finite tick.
-        input.right.x += 0.02;
-        assert_eq!(
-            processor.update(input, PadState::default(), s).haptics.right,
-            Some(HapticEffect::tick(HAPTIC_SUBTLE_GAIN_DB))
-        );
-    }
-
-    #[test]
-    fn haptics_can_be_disabled_globally_or_per_pad() {
+    fn left_haptics_can_be_disabled_globally_or_individually() {
         let mut processor = Processor::default();
         let mut s = settings();
         s.left_haptics_enabled = false;
-        s.right_haptics_enabled = false;
-        let mut input = input_at(0.0, true);
-        input.right = Touch { down: true, x: 0.5, y: 0.5 };
-        let pressed = processor.update(input, PadState::default(), s);
+        let pressed = processor.update(input_at(0.0, true), PadState::default(), s);
         assert_eq!(pressed.haptics, Haptics::default());
 
         s.left_haptics_enabled = true;
-        s.right_haptics_enabled = true;
         s.haptics_enabled = false;
         let still_disabled = processor.update(input_at(0.0, true), PadState::default(), s);
         assert_eq!(still_disabled.haptics, Haptics::default());

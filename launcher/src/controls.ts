@@ -168,7 +168,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'steamHaptics',
     label: 'Steam Controller Trackpad Haptics',
-    description: 'Enable left-pad click/sector feedback and right-pad camera-slide feedback. Physical output is still experimental.',
+    description: 'Enable left-pad click/sector feedback; right-pad camera movement is intentionally silent. Physical output is still experimental.',
     control: 'toggle',
   },
   {
@@ -180,7 +180,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'steamHapticIntensity',
     label: 'Trackpad Haptic Intensity',
-    description: 'Relative to the current effect level. 0% is unchanged; positive values increase strength.',
+    description: 'Neutral at +50%; selectable values remain -10% to +100% in 10% steps.',
     control: 'select',
     choices: [
       ['-10', '-10%'],
@@ -189,7 +189,7 @@ export const launchFields: LaunchFieldMeta[] = [
       ['20', '+20%'],
       ['30', '+30%'],
       ['40', '+40%'],
-      ['50', '+50%'],
+      ['50', '+50% (neutral)'],
       ['60', '+60%'],
       ['70', '+70%'],
       ['80', '+80%'],
@@ -270,7 +270,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'steamGyroSensitivity',
     label: 'Gyro Sensitivity',
-    description: 'Multiplier applied to integrated angular velocity.',
+    description: 'Multiplier applied to integrated angular velocity. Default is 5.0; range remains 0.05 to 5.0.',
     control: 'decimal',
     min: 0.05,
     max: 5,

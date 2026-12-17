@@ -102,7 +102,6 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_STEAM_HAPTIC_INTENSITY",
     "LARP_STEAM_GRIP_RUMBLE",
     "LARP_STEAM_GRIP_RUMBLE_INTENSITY",
-    "LARP_STEAM_PCM_BRIDGE",
     "LARP_STEAM_GYRO_LEFT_STICK",
     "LARP_STEAM_GYRO_LEFT_GRIP",
     "LARP_STEAM_GYRO_RIGHT_GRIP",
@@ -501,7 +500,6 @@ pub(super) fn build(
         .env("LARP_STEAM_HAPTIC_INTENSITY", launch.steam_haptic_intensity.clamp(-10, 100).to_string())
         .env("LARP_STEAM_GRIP_RUMBLE", if launch.steam_grip_rumble { "1" } else { "0" })
         .env("LARP_STEAM_GRIP_RUMBLE_INTENSITY", launch.steam_grip_rumble_intensity.clamp(0, 200).to_string())
-        .env("LARP_STEAM_PCM_BRIDGE", if launch.steam_pcm_bridge { "1" } else { "0" })
         .env("LARP_STEAM_LEFT_ENABLED", if launch.steam_left_enabled { "1" } else { "0" })
         .env("LARP_STEAM_LEFT_MODE", &launch.steam_left_mode)
         .env("LARP_STEAM_LEFT_ALGORITHM", &launch.steam_left_algorithm)

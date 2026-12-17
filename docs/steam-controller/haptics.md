@@ -50,18 +50,20 @@ The mapper emits sparse semantic events, not continuous rumble:
 | Left-pad physical click released | Click | -14 dB |
 | D-pad sector changes while clicked | Tick | -3 dB |
 | Left analog pad moves | None | — |
-| Right camera pad moves | Tick | -3 dB |
+| Right camera pad moves | None | — |
 | Initial contact without movement | None | — |
 | Stationary finger | None | — |
 
-A slide tick requires at least 0.006 normalized pad-coordinate displacement.
-Right-camera slide ticks and left D-pad sector ticks share a 16-input-update per-pad cooldown.
-Events inside the cooldown are discarded, not queued for a later burst.
+Only left-pad click/release and D-pad sector transitions generate trackpad
+haptic events. Sector ticks are rate-limited to one per 16 input updates;
+events inside the cooldown are discarded, not queued. Right-pad camera motion
+is intentionally silent and never generates trackpad haptic output.
 
-The **Steam Controller Trackpad Haptics** switch controls the global path.
-Left/right diagnostic environment flags can disable one side independently.
-**Trackpad Haptic Intensity** converts a relative multiplier into an integer
-dB offset; it is separate from SDL grip rumble and trigger-tone output.
+The **Steam Controller Trackpad Haptics** switch controls the global path;
+the diagnostic `LARP_STEAM_LEFT_HAPTICS=0` flag can disable left-pad effects.
+**Trackpad Haptic Intensity** uses +50% as its neutral point: the selectable
+range remains -10% to +100% in 10% steps (0.4x to 1.5x baseline amplitude).
+It is separate from SDL grip rumble and trigger-tone output.
 
 ### Trackpad output transport
 

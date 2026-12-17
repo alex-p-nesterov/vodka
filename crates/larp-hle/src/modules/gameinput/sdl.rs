@@ -1259,13 +1259,8 @@ impl Thread<'_> {
                     crate::mouselook::add_controller_delta(output.mouse_delta[0], output.mouse_delta[1]);
                 }
                 if pad.haptics.is_some() || self.api.short_haptic_reports {
-                    for (side, effect) in [
-                        (TritonTrackpadSide::Left, output.haptics.left),
-                        (TritonTrackpadSide::Right, output.haptics.right),
-                    ] {
-                        let Some(effect) = effect else {
-                            continue;
-                        };
+                    if let Some(effect) = output.haptics.left {
+                        let side = TritonTrackpadSide::Left;
                         let effect = effect.with_intensity(steam.settings.haptic_intensity_percent);
                         match self.api.write_trackpad_haptic(
                             pad.gamepad, pad.haptics, side, effect,
@@ -1289,7 +1284,6 @@ impl Thread<'_> {
                                     );
                                     pad.haptics_write_warned = true;
                                 }
-                                break;
                             }
                         }
                     }

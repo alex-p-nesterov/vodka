@@ -88,8 +88,8 @@ have independent switches; enabling one does not enable the others.
 | Steam Controller Trackpad Haptics | Discrete trackpad click/tick feedback | Off |
 | Steam Controller Trigger Haptics | Routes GameInput L2/R2 values and supported native PlayStation vibration effects to corresponding grip actuators | Off |
 
-Trackpad Haptic Intensity defaults to +10%; 0% applies no relative gain
-offset. The range is -10% to +100% in 10% steps. Input mapping and settings
+Trackpad Haptic Intensity defaults to +50% (neutral). The selectable range
+remains -10% to +100% in 10% steps. Input mapping and settings
 that are not currently exposed in the launcher are documented in
 [mapper.md](mapper.md).
 
