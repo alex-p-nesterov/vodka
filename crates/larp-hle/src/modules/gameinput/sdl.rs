@@ -950,14 +950,14 @@ fn raw_button_is_forwarded(button: c_int, steam_left_mapper_enabled: bool) -> bo
 }
 
 impl Raw {
-    fn read(api: &Api, gamepad: Gamepad, steam_mapper_enabled: bool) -> Raw {
+    fn read(api: &Api, gamepad: Gamepad, steam_left_mapper_enabled: bool) -> Raw {
         // SAFETY: an open gamepad and SDL's button and axis numbers. When the
         // left-pad mapper is active, TOUCHPAD (20) is consumed as its click;
         // otherwise it retains its ordinary VIEW mapping.
         unsafe {
             Raw {
                 buttons: buttons_from(|button| {
-                    raw_button_is_forwarded(button, steam_mapper_enabled)
+                    raw_button_is_forwarded(button, steam_left_mapper_enabled)
                         && (api.get_gamepad_button)(gamepad, button)
                 }),
                 axes: {
