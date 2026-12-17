@@ -1,7 +1,7 @@
 # Steam Controller (2026): haptics and output transport
 
 **Status snapshot:** 2026-12-17  
-**Release candidate:** `release-candidate/steamcontroller-2`
+**Release candidate:** `release-candidate/steamcontroller-3`
 
 This is the canonical reference for all Steam Controller output paths. It
 separates software implementation, protocol assumptions, automated tests and
@@ -101,10 +101,14 @@ The game's normal low/high rumble request still goes through
 `0x80` rumble report lanes. VODKA applies Steam-specific rumble scaling before
 calling SDL.
 
-This is a distinct path from the explicit `0x82` trackpad effects. The exact physical actuator routing of the `0x80` low/high
-channels has not been confirmed on USB/Puck hardware. Treat them as the
-general rumble/grip candidate path, not as verified independent left/right
-grip control.
+This is a distinct path from the explicit `0x82` trackpad effects. The
+launcher exposes **Grip Rumble** and **Grip Rumble Intensity** independently
+of Trackpad Haptics. The defaults are enabled and 100% scaling. Turning Grip
+Rumble off sends zero low/high values for Steam Controller devices.
+
+The exact physical actuator routing of the `0x80` low/high channels has not
+been confirmed on USB/Puck hardware. Treat them as the general rumble/grip
+candidate path, not as verified independent left/right grip control.
 
 ## Trigger rumble / grip-side haptics
 
