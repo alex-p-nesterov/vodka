@@ -2,7 +2,7 @@
 
 **Canonical documentation set**  
 **Status snapshot:** 2026-12-17  
-**Release candidate:** `release-candidate/steamcontroller-2`
+**Release candidate:** `release-candidate/steamcontroller-3`
 
 This folder is the single documentation home for VODKA's experimental
 Windows-first mapper for Valve's 2026 Steam Controller (Triton). Use this
