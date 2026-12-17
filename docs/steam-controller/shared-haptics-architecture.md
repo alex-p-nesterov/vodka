@@ -1,7 +1,7 @@
 # Controller haptics: shared routing and device-specific backends
 
 **Assessment date:** 2026-12-17  
-**Inspected branch:** `release-candidate/steamcontroller-2`
+**Inspected branch:** `release-candidate/steamcontroller-3`
 
 ## Executive assessment
 
