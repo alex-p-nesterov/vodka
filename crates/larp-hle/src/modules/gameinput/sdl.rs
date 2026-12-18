@@ -1063,23 +1063,34 @@ impl Thread<'_> {
             return;
         };
         for slot in 0..PADS {
-            let Some(pad) = self.pads[slot].as_ref() else {
-                continue;
-            };
-            let id = pad.id;
-            if pad.gamepad.is_null() {
+            let pending_reopen = self.pads[slot]
+                .as_ref()
+                .filter(|pad| pad.gamepad.is_null())
+                .map(|pad| {
+                    (
+                        pad.id,
+                        pad.name.clone(),
+                        Instant::now() >= pad.touchpad_reopen_after,
+                    )
+                });
+            if let Some((id, name, retry)) = pending_reopen {
                 if !listed.contains(&id) {
-                    tracing::info!(slot, "host pads: disconnected while recovering: {}", pad.name);
+                    tracing::info!(slot, "host pads: disconnected while recovering: {name}");
                     let pad = self.pads[slot].take().expect("checked above");
                     if let Some(handle) = pad.haptics {
                         self.api.close_haptics(handle);
                     }
                     lock(&self.shared.pads)[slot] = None;
-                } else if Instant::now() >= pad.touchpad_reopen_after {
+                } else if retry {
                     self.reopen_steam_gamepad(slot);
                 }
                 continue;
             }
+
+            let Some(pad) = self.pads[slot].as_ref() else {
+                continue;
+            };
+            let id = pad.id;
             // SAFETY: an open gamepad.
             if listed.contains(&id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) } {
                 continue;
