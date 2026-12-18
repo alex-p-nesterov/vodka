@@ -1421,13 +1421,79 @@ mod tests {
     }
 
     #[test]
-    fn newest_gyro_sample_wins_per_joystick_instance() {
+    fn last_arriving_gyro_sample_wins_per_joystick_instance() {
         let mut samples = [None; PADS];
         retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 0.0, 0.0]));
         retain_latest_sensor_sample(&mut samples, sensor_event(19, SDL_SENSOR_GYRO, 110, [0.0, 1.0, 0.0]));
         retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 120, [0.0, 0.0, 1.0]));
         assert_eq!(samples[0].and_then(|s| s.gyro), Some(([0.0, 0.0, 1.0], 120)));
         assert_eq!(samples[1].and_then(|s| s.gyro), Some(([0.0, 1.0, 0.0], 110)));
+    }
+
+    #[test]
+    fn gyro_timestamp_regression_in_one_batch_keeps_the_later_event() {
+        let mut samples = [None; PADS];
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 900, [1.0, 0.0, 0.0]));
+        retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 12, [0.0, 1.0, 0.0]));
+        assert_eq!(samples[0].and_then(|sample| sample.gyro), Some(([0.0, 1.0, 0.0], 12)));
+    }
+
+    #[test]
+    fn gyro_watchdog_rearms_only_after_a_stall_and_backs_off() {
+        let start = Instant::now();
+        let mut watchdog = SensorWatchdog::new(start);
+        assert!(!watchdog.should_retry(true, start + Duration::from_millis(749)));
+        assert!(watchdog.should_retry(true, start + Duration::from_millis(750)));
+
+        let first_retry = start + Duration::from_millis(750);
+        assert_eq!(watchdog.retry_attempted(first_retry), 1);
+        assert!(!watchdog.should_retry(true, first_retry + Duration::from_secs(2)));
+        assert!(watchdog.should_retry(true, first_retry + GYRO_SENSOR_RETRY_INTERVAL));
+
+        let resumed_at = first_retry + GYRO_SENSOR_RETRY_INTERVAL + Duration::from_millis(5);
+        assert!(watchdog.note_sample(10, resumed_at));
+        assert!(!watchdog.note_sample(10, resumed_at + Duration::from_secs(1)),
+            "a repeated sensor timestamp is not progress");
+        assert!(!watchdog.should_retry(true, resumed_at + Duration::from_millis(500)));
+        assert!(watchdog.should_retry(true, resumed_at + GYRO_SENSOR_RETRY_INTERVAL));
+    }
+
+    #[test]
+    fn failed_touchpad_reads_bridge_short_glitches_then_release() {
+        let start = Instant::now();
+        let mut state = TouchpadState::default();
+        let contact = super::super::steam::Touch { down: true, x: 0.3, y: 0.7 };
+        let first = state.update(Ok(contact), start);
+        assert!(first.touch.down);
+        assert!(first.error.is_none());
+
+        let transient = state.update(Err("temporary SDL read failure".into()), start + Duration::from_millis(50));
+        assert!(transient.touch.down, "brief failure must not look like a finger-up event");
+        assert!(transient.error.is_some());
+
+        let still_inside_grace = state.update(Err("still failing".into()), start + TOUCHPAD_READ_GRACE);
+        assert!(still_inside_grace.touch.down);
+        assert!(still_inside_grace.error.is_none(), "warn once per failure streak");
+
+        let expired = state.update(Err("still failing".into()), start + TOUCHPAD_READ_GRACE + Duration::from_millis(1));
+        assert!(!expired.touch.down, "a persistent read failure must not leave the contact stuck");
+
+        let recovered = state.update(Ok(contact), start + TOUCHPAD_READ_GRACE + Duration::from_millis(2));
+        assert!(recovered.touch.down);
+        assert!(recovered.recovered);
+        assert!(recovered.error.is_none());
+
+        let released = state.update(Ok(super::super::steam::Touch::default()), start + TOUCHPAD_READ_GRACE + Duration::from_millis(3));
+        assert!(!released.touch.down, "a successful down=false sample is an immediate real release");
+    }
+
+    #[test]
+    fn touchpad_read_failure_without_a_cached_contact_stays_released() {
+        let start = Instant::now();
+        let mut state = TouchpadState::default();
+        let failed = state.update(Err("unavailable".into()), start);
+        assert!(!failed.touch.down);
+        assert!(failed.error.is_some());
     }
 
     #[test]
