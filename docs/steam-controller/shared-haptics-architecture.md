@@ -5,6 +5,8 @@
 
 This document describes how the Steam Controller mapper fits into VODKA's existing controller infrastructure. Native PlayStation output remains a separate implementation.
 
+**Manual status:** the Steam gyro, touchpad, paddle and haptic paths are reported working in the current test setup. The remaining cross-controller checks below are regression coverage, not a claim that the current setup is broken.
+
 ## 1. Common GameInput source model
 
 VODKA exposes its existing virtual GameInput pad backed by a source abstraction. The active source supplies pad snapshots and a rumble callback. The Steam Controller mapper is part of the SDL source; it does not create another gamepad backend.
