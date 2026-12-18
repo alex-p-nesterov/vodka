@@ -67,6 +67,9 @@ const SENSOR_EVENT_MAX_BATCHES: usize = 4;
 /// Keep a last-known contact through a brief SDL read failure, but never let
 /// an unavailable touchpad hold a contact indefinitely.
 const TOUCHPAD_READ_GRACE: Duration = Duration::from_millis(125);
+/// Reopen the SDL gamepad only when touchpad reads fail continuously.
+const TOUCHPAD_REOPEN_TIMEOUT: Duration = Duration::from_secs(2);
+const TOUCHPAD_REOPEN_BACKOFF: Duration = Duration::from_secs(5);
 /// A healthy Triton gyro emits much more frequently than this. Re-arm it
 /// after a prolonged lack of advancing sensor timestamps.
 const GYRO_SENSOR_STALL_TIMEOUT: Duration = Duration::from_millis(750);
@@ -132,6 +135,7 @@ impl SensorWatchdog {
 struct TouchpadState {
     last_touch: super::steam::Touch,
     last_success_at: Option<Instant>,
+    failed_since: Option<Instant>,
     warned: bool,
 }
 
@@ -153,6 +157,7 @@ impl TouchpadState {
                 self.warned = false;
                 self.last_touch = touch;
                 self.last_success_at = Some(now);
+                self.failed_since = None;
                 TouchpadUpdate {
                     touch,
                     error: None,
@@ -162,6 +167,7 @@ impl TouchpadState {
             Err(error) => {
                 let first_failure = !self.warned;
                 self.warned = true;
+                self.failed_since.get_or_insert(now);
                 let touch = self.last_success_at
                     .filter(|last| now.duration_since(*last) <= TOUCHPAD_READ_GRACE)
                     .map_or_else(super::steam::Touch::default, |_| self.last_touch);
@@ -172,6 +178,12 @@ impl TouchpadState {
                 }
             }
         }
+    }
+
+    fn should_reopen(&self, now: Instant) -> bool {
+        self.failed_since.is_some_and(|since| {
+            now.duration_since(since) >= TOUCHPAD_REOPEN_TIMEOUT
+        })
     }
 }
 
@@ -900,6 +912,7 @@ struct Pad {
     /// Suppress repeated warnings until a trackpad output write succeeds again.
     haptics_write_warned: bool,
     touchpads: [TouchpadState; 2],
+    touchpad_reopen_after: Instant,
 }
 
 struct SteamPad {
@@ -908,6 +921,7 @@ struct SteamPad {
     gyro_requested: bool,
     gyro_enabled: bool,
     gyro_watchdog: SensorWatchdog,
+    accelerometer_requested: bool,
     accelerometer_enabled: bool,
 }
 
@@ -1132,6 +1146,7 @@ impl Thread<'_> {
                     gyro_requested: wants_gyro,
                     gyro_enabled,
                     gyro_watchdog: SensorWatchdog::new(Instant::now()),
+                    accelerometer_requested: wants_accelerometer,
                     accelerometer_enabled,
                 })
             } else {
@@ -1152,6 +1167,7 @@ impl Thread<'_> {
                 haptics,
                 haptics_write_warned: false,
                 touchpads: [TouchpadState::default(), TouchpadState::default()],
+                touchpad_reopen_after: Instant::now(),
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
