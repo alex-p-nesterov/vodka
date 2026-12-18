@@ -1486,4 +1486,11 @@ export default {
   "Accelerometer Shake Action": "الإجراء عند هز وحدة التحكم",
   "Optional action triggered by a deliberate controller shake. Disabled by default.": "إجراء اختياري يتم تفعيله عند هز وحدة التحكم عمدًا. يكون معطّلًا افتراضيًا.",
   "Gyro while shaking": "تشغيل الجيروسكوب أثناء هز وحدة التحكم",
+  "Enable Steam Controller 2026 first.": "فعّل وحدة تحكم Steam لعام 2026 أولاً.",
+  "Enable Trackpad Haptics to adjust intensity.": "فعّل التأثيرات اللمسية للوحة اللمس لضبط شدتها.",
+  "Enable Grip Rumble to adjust intensity.": "فعّل اهتزاز المقابض لضبط شدته.",
+  "Enable the left touchpad to configure these options.": "فعّل لوحة اللمس اليسرى لتهيئة هذه الخيارات.",
+  "Select Analog Stick mode to configure these options.": "اختر وضع العصا التماثلية لتهيئة هذه الخيارات.",
+  "Enable Right Touchpad Camera to adjust sensitivity.": "فعّل كاميرا لوحة اللمس اليمنى لضبط الحساسية.",
+  "Enable Gyroscope Camera to configure these options.": "فعّل كاميرا الجيروسكوب لتهيئة هذه الخيارات.",
 } satisfies Record<string, string>

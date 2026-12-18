@@ -274,7 +274,7 @@ Run checks from the repository root in PowerShell. The launcher check installs t
 
 ### Launcher localization and controller-section tests
 
-`launcher/tests/localization.test.mjs` derives required UI strings from the launcher sources and checks every supported language catalog. When adding controller settings, translate their labels, descriptions and choice labels in each catalog, while preserving placeholders and markup tokens. The Arabic catalog now covers the newer Steam Controller trackpad-haptics, grip-rumble, expanded gyro-activation and shake-action settings.
+`launcher/tests/localization.test.mjs` derives required UI strings from the launcher sources and checks every supported language catalog. When adding controller settings, translate their labels, descriptions and choice labels in each catalog, while preserving placeholders and markup tokens. The Arabic catalog now covers the newer Steam Controller trackpad-haptics, grip-rumble, expanded gyro-activation and shake-action settings. It also translates the prerequisite hints shown when dependent controller controls are disabled.
 
 `launcher/tests/settings-sections.test.mjs` keeps the Controller section aligned with the exported field groups, in order: DualSense settings, live stick settings, then `steamControllerFields`. The test checks that every expected controller key appears exactly once; update the expectation whenever a field group changes.
 
