@@ -8,6 +8,7 @@ on:
       - feature/dualsense-steam-pcm-bridge
       - 0.7.7/steamcontroller/rc.2
       - 0.7.7/steamcontroller/rc.3
+      - 0.7.7/steamcontroller/refactor
   pull_request:
     paths-ignore:
       - '**/*.md'
