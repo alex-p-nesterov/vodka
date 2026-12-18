@@ -67,6 +67,9 @@ For each tested transport:
 
 ### D. Shared controller regressions
 
+**User-reported manual check:** switching live between the XInput Flydigi Direwolf 2 over Bluetooth and the Steam Controller works without restarting the game. The Steam Controller transport used for this switching check was not specified.
+
+- [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller without a game restart.
 - [ ] Verify ordinary non-Steam SDL controllers are unaffected.
 - [ ] Verify native PlayStation input, rumble and PadHaptics remain independent of the Steam SDL/HIDAPI path — **not testable currently: no DualSense controller is available in the project hardware inventory.**
 - [ ] Verify Auto mode does not double-send to host and native HID counterparts.
