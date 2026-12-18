@@ -309,6 +309,12 @@ fn supported_sdl_version(version: c_int) -> bool {
     version == SDL_REQUIRED_VERSION
 }
 
+/// Steam Controller's Triton mapping is specific to SDL 3.4.20. A mismatch
+/// must disable only the extended Steam path, never the ordinary SDL backend.
+fn steam_features_enabled(version: c_int, is_steam: bool, requested: bool) -> bool {
+    is_steam && requested && supported_sdl_version(version)
+}
+
 /// The 0x82 command report uses zero-based trackpad indexes, not the 1/2
 /// side mask used by other Triton messages (for example the feature report).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,14 +434,6 @@ macro_rules! api {
                     // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
                     unsafe { std::mem::transmute::<Export, unsafe extern "C" fn() -> c_int>(f)() }
                 };
-                if !supported_sdl_version(version) {
-                    return Err(format!(
-                        "unsupported SDL3.dll version: expected 3.4.20, got {}.{}.{}",
-                        version / 1_000_000,
-                        version / 1000 % 1000,
-                        version % 1000,
-                    ));
-                }
                 Ok(Api {
                     $($field: {
                         let f = find($name)?;
@@ -1134,12 +1132,27 @@ impl Thread<'_> {
             let product = unsafe { (self.api.get_gamepad_product_for_id)(id) };
             let is_steam = super::steam::is_device(vendor, product);
             tracing::info!(slot, is_playstation, is_steam, vendor = format_args!("{vendor:#06x}"), product = format_args!("{product:#06x}"), "host pads: connected: {name}");
-            let steam_mapper_enabled = is_steam && self.steam_settings.enabled;
+            let steam_mapper_enabled = steam_features_enabled(
+                self.api.version,
+                is_steam,
+                self.steam_settings.enabled,
+            );
+            if is_steam && self.steam_settings.enabled && !steam_mapper_enabled {
+                tracing::warn!(
+                    slot,
+                    sdl_version = self.api.version,
+                    "Steam Controller extended input requires SDL 3.4.20; keeping ordinary SDL gamepad input enabled"
+                );
+            }
             let steam_left_mapper_enabled = steam_mapper_enabled
                 && self.steam_settings.left_touchpad_mapper_enabled();
             let raw = Raw::read(&self.api, gamepad, steam_left_mapper_enabled);
             let state = raw.state();
-            let haptics = if is_steam && self.steam_settings.haptics_enabled() {
+            let haptics = if steam_features_enabled(
+                self.api.version,
+                is_steam,
+                self.steam_settings.haptics_enabled(),
+            ) {
                 let handle = self.api.open_haptics(id);
                 if handle.is_none() {
                     tracing::warn!(slot, "Steam Controller raw HID haptics unavailable: SDL HIDAPI output handle could not be opened");
@@ -1179,7 +1192,7 @@ impl Thread<'_> {
             } else {
                 None
             };
-            if is_steam && self.steam_settings.enabled {
+            if steam_mapper_enabled {
                 let touchpads = unsafe { (self.api.get_num_gamepad_touchpads)(gamepad) };
                 tracing::info!(slot, touchpads, "Steam Controller 2026 extended input enabled");
             }
@@ -1200,7 +1213,7 @@ impl Thread<'_> {
             lock(&self.shared.pads)[slot] = Some(Snapshot {
                 id,
                 state,
-                down: if is_steam { state_down(state) } else { raw.down() },
+                down: if steam_mapper_enabled { state_down(state) } else { raw.down() },
                 changes: self.changes[slot],
                 is_playstation,
             });
@@ -1593,11 +1606,38 @@ mod tests {
     }
 
     #[test]
-    fn only_sdl_3_4_20_is_supported() {
+    fn only_sdl_3_4_20_enables_the_steam_controller_extension() {
         assert!(supported_sdl_version(3_004_020));
         assert!(!supported_sdl_version(3_004_018));
         assert!(!supported_sdl_version(3_004_022));
         assert!(!supported_sdl_version(3_006_000));
+
+        assert!(steam_features_enabled(3_004_020, true, true));
+        assert!(!steam_features_enabled(3_004_018, true, true));
+        assert!(!steam_features_enabled(3_004_022, true, true));
+        assert!(!steam_features_enabled(3_006_000, true, true));
+        assert!(!steam_features_enabled(3_004_020, false, true));
+        assert!(!steam_features_enabled(3_004_020, true, false));
+    }
+
+    #[test]
+    fn unsupported_sdl_version_keeps_ordinary_gamepad_mapping_available() {
+        let steam_mapper_enabled = steam_features_enabled(3_004_018, true, true);
+        assert!(!steam_mapper_enabled);
+
+        assert!(raw_button_is_forwarded(SDL_GAMEPAD_BUTTON_TOUCHPAD, steam_mapper_enabled));
+        let raw = Raw {
+            buttons: buttons_from(|button| {
+                raw_button_is_forwarded(button, steam_mapper_enabled)
+                    && matches!(button, 0 | SDL_GAMEPAD_BUTTON_TOUCHPAD)
+            }),
+            axes: [16_384, -16_384, 0, 0, 0, 0],
+        };
+        let state = raw.state();
+        assert_eq!(state.buttons, A | VIEW);
+        assert!(state.left_x > 0.49 && state.left_x < 0.51);
+        assert!(state.left_y > 0.49 && state.left_y < 0.51);
+        assert_eq!(raw.down() & 0x0020, 0x0020);
     }
 
     #[test]
