@@ -64,11 +64,106 @@ const SDL_GETEVENT: c_int = 2;
 const SDL_EVENT_SIZE: usize = 128;
 const SENSOR_EVENT_BATCH_SIZE: usize = 64;
 const SENSOR_EVENT_MAX_BATCHES: usize = 4;
+/// Keep a last-known contact through a brief SDL read failure, but never let
+/// an unavailable touchpad hold a contact indefinitely.
+const TOUCHPAD_READ_GRACE: Duration = Duration::from_millis(125);
+/// A healthy Triton gyro emits much more frequently than this. Re-arm it
+/// after a prolonged lack of advancing sensor timestamps.
+const GYRO_SENSOR_STALL_TIMEOUT: Duration = Duration::from_millis(750);
+const GYRO_SENSOR_RETRY_INTERVAL: Duration = Duration::from_secs(3);
 #[derive(Clone, Copy, Default)]
 struct SensorSample {
     which: u32,
     gyro: Option<([f32; 3], u64)>,
     accelerometer: Option<([f32; 3], u64)>,
+}
+
+/// Tracks progress in the SDL sensor clock independently of wall-clock time.
+/// The SDL sensor timestamp is not guaranteed to be synchronized with the
+/// system clock, so only changes in that timestamp count as sensor progress.
+struct SensorWatchdog {
+    last_progress_at: Instant,
+    retry_after: Instant,
+    last_timestamp: Option<u64>,
+    stalled: bool,
+    retries: u32,
+}
+
+impl SensorWatchdog {
+    fn new(now: Instant) -> Self {
+        Self {
+            last_progress_at: now,
+            retry_after: now + GYRO_SENSOR_STALL_TIMEOUT,
+            last_timestamp: None,
+            stalled: false,
+            retries: 0,
+        }
+    }
+
+    /// Returns true when a previously stalled stream starts advancing again.
+    fn note_sample(&mut self, timestamp: u64, now: Instant) -> bool {
+        if timestamp == 0 || self.last_timestamp == Some(timestamp) {
+            return false;
+        }
+        self.last_timestamp = Some(timestamp);
+        self.last_progress_at = now;
+        let resumed = self.stalled;
+        self.stalled = false;
+        resumed
+    }
+
+    fn should_retry(&self, enabled: bool, now: Instant) -> bool {
+        now >= self.retry_after
+            && (!enabled || now.duration_since(self.last_progress_at) >= GYRO_SENSOR_STALL_TIMEOUT)
+    }
+
+    fn retry_attempted(&mut self, now: Instant) -> u32 {
+        self.last_progress_at = now;
+        self.retry_after = now + GYRO_SENSOR_RETRY_INTERVAL;
+        self.last_timestamp = None;
+        self.stalled = true;
+        self.retries = self.retries.saturating_add(1);
+        self.retries
+    }
+}
+
+#[derive(Default)]
+struct TouchpadState {
+    last_touch: super::steam::Touch,
+    last_success_at: Option<Instant>,
+    warned: bool,
+}
+
+struct TouchpadUpdate {
+    touch: super::steam::Touch,
+    error: Option<String>,
+    recovered: bool,
+}
+
+impl TouchpadState {
+    fn update(&mut self, sample: Result<super::steam::Touch, String>, now: Instant) -> TouchpadUpdate {
+        match sample {
+            Ok(touch) => {
+                let recovered = self.warned;
+                self.warned = false;
+                self.last_touch = touch;
+                self.last_success_at = Some(now);
+                TouchpadUpdate { touch, error: None, recovered }
+            }
+            Err(error) => {
+                let first_failure = !self.warned;
+                self.warned = true;
+                let touch = self.last_success_at
+                    .filter(|last| now.duration_since(*last) <= TOUCHPAD_READ_GRACE)
+                    .map_or_else(super::steam::Touch::default, |_| self.last_touch);
+                TouchpadUpdate {
+                    touch,
+                    error: first_failure.then_some(error),
+                    recovered: false,
+                }
+            }
+        }
+    }
 }
 
 #[repr(C)]
@@ -373,9 +468,10 @@ fn retain_latest_sensor_sample(samples: &mut [Option<SensorSample>; PADS], event
     let Some(slot) = slot else { return };
     let sample = samples[slot].get_or_insert_with(|| SensorSample { which: event.which, ..Default::default() });
     let target = if event.sensor == SDL_SENSOR_GYRO { &mut sample.gyro } else { &mut sample.accelerometer };
-    if target.is_none_or(|(_, ts)| event.sensor_timestamp > ts) {
-        *target = Some((event.data, event.sensor_timestamp));
-    }
+    // Queue order is the arrival order. Do not select by sensor timestamp:
+    // a controller/driver clock reset can make a newer event's timestamp
+    // smaller than the preceding event in the same drained batch.
+    *target = Some((event.data, event.sensor_timestamp));
 }
 
 impl Api {
@@ -461,10 +557,13 @@ impl Api {
     }
 
     /// Reads one finger from one of Triton's two SDL touchpads.
-    fn touchpad(&self, gamepad: Gamepad, index: c_int) -> super::steam::Touch {
+    /// A successful call with down=false is a real release; API failures stay
+    /// distinct so the caller can bridge short read glitches safely.
+    fn touchpad(&self, gamepad: Gamepad, index: c_int) -> Result<super::steam::Touch, String> {
         // SAFETY: all SDL access is confined to this thread and the pad is open.
-        if unsafe { (self.get_num_gamepad_touchpads)(gamepad) } <= index {
-            return super::steam::Touch::default();
+        let count = unsafe { (self.get_num_gamepad_touchpads)(gamepad) };
+        if count <= index {
+            return Err(format!("SDL reports {count} touchpads; index {index} is unavailable"));
         }
         let (mut down, mut x, mut y, mut pressure) = (false, 0.5, 0.5, 0.0);
         // SAFETY: pointers refer to writable locals and finger zero is queried on an open pad.
@@ -473,14 +572,17 @@ impl Api {
                 gamepad, index, 0, &mut down, &mut x, &mut y, &mut pressure,
             )
         };
-        if !ok || !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
-            return super::steam::Touch::default();
+        if !ok {
+            return Err(format!("SDL_GetGamepadTouchpadFinger({index}) failed: {}", self.error()));
         }
-        super::steam::Touch {
+        if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
+            return Err(format!("SDL touchpad {index} returned a non-finite finger sample"));
+        }
+        Ok(super::steam::Touch {
             down,
             x: x.clamp(0.0, 1.0),
             y: y.clamp(0.0, 1.0),
-        }
+        })
     }
 
     /// Reads the newest gyro and accelerometer samples per SDL joystick instance.
@@ -531,11 +633,11 @@ impl Api {
     fn steam_input(
         &self,
         gamepad: Gamepad,
+        left: super::steam::Touch,
+        right: super::steam::Touch,
         gyro: Option<([f32; 3], u64)>,
         accelerometer: Option<([f32; 3], u64)>,
     ) -> super::steam::Input {
-        let left = self.touchpad(gamepad, 0);
-        let right = self.touchpad(gamepad, 1);
         let (gyro_data, gyro_timestamp_ns, gyro_valid) = gyro
             .map(|(data, timestamp)| (data, timestamp, true)).unwrap_or(([0.0; 3], 0, false));
         let (accel_data, accel_timestamp_ns, accelerometer_valid) = accelerometer
@@ -781,12 +883,15 @@ struct Pad {
     haptics: Option<HidDevice>,
     /// Suppress repeated warnings until a trackpad output write succeeds again.
     haptics_write_warned: bool,
+    touchpads: [TouchpadState; 2],
 }
 
 struct SteamPad {
     processor: super::steam::Processor,
     settings: super::steam::Settings,
+    gyro_requested: bool,
     gyro_enabled: bool,
+    gyro_watchdog: SensorWatchdog,
     accelerometer_enabled: bool,
 }
 
@@ -1008,7 +1113,9 @@ impl Thread<'_> {
                 Some(SteamPad {
                     processor: super::steam::Processor::default(),
                     settings: self.steam_settings,
+                    gyro_requested: wants_gyro,
                     gyro_enabled,
+                    gyro_watchdog: SensorWatchdog::new(Instant::now()),
                     accelerometer_enabled,
                 })
             } else {
@@ -1028,6 +1135,7 @@ impl Thread<'_> {
                 rumble: None,
                 haptics,
                 haptics_write_warned: false,
+                touchpads: [TouchpadState::default(), TouchpadState::default()],
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
@@ -1045,7 +1153,7 @@ impl Thread<'_> {
         // Avoid touching SDL's event queue or reserving the sensor buffer when
         // no enabled Steam pad is currently consuming gyro input.
         let read_sensors = self.pads.iter().flatten().any(|pad| {
-            pad.steam.as_ref().is_some_and(|steam| steam.gyro_enabled || steam.accelerometer_enabled)
+            pad.steam.as_ref().is_some_and(|steam| steam.gyro_requested || steam.accelerometer_enabled)
         });
         let sensor_samples = if read_sensors { self.api.sensor_samples() } else { [None; PADS] };
         let mut changed = [None; PADS];
