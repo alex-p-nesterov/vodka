@@ -9,6 +9,8 @@
 
 This page follows the runtime from the common GameInput facade through SDL sampling, the Steam mapper and the two output paths included in this branch.
 
+**Manual status:** the current functional report confirms gyro, both touchpads, rear paddles and haptic feedback working together in the tested setup. The code walkthrough below documents the implementation; it is not a substitute for final-commit CI or the per-transport release checks in [todo.md](todo.md).
+
 ## 1. Component boundaries
 
 | Component | Responsibility | Owns hardware I/O? |
