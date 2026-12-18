@@ -6,6 +6,8 @@
 
 The Steam mapper is a translator inside VODKA's existing SDL gamepad source. It converts the supported controller's SDL buttons, axes, touchpads and sensors into the existing GameInput pad state, camera-look deltas and optional discrete trackpad haptic events. It does not create a second gamepad-input backend.
 
+**Manual status:** the current test setup is reported to pass gyro camera input, both touchpads and rear-paddle actions. The exact transport and firmware are not recorded in this document; see [todo.md](todo.md) for the remaining release matrix.
+
 ## 1. Compatibility and requirements
 
 VODKA matches hardware identifiers, not a controller display name:
@@ -169,8 +171,12 @@ The ordinary GameInput rumble path remains separate from discrete trackpad hapti
 - **No general rumble:** check Grip Rumble and its intensity separately from Trackpad Haptics; the host/transport may refuse SDL rumble.
 - **Duplicate or remapped input:** disable Steam Input for VODKA in Steam's per-game settings and reconnect the controller.
 
-## 12. Verification boundary
+## 12. Verification and release acceptance
 
-Software tests cover D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection, report encoders and bounded sensor-event handling. This documentation pass does not claim that the full suite passed or that all physical transports were retested.
+The current manual report confirms that gyro, touchpad input and rear paddles work in the tested setup. The source contains focused tests for D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection and bounded sensor-event handling. Do not treat the existence of those tests as a passing test result.
+
+Before release, confirm the final behaviour in a real title: left-pad D-pad and both analog modes, right-pad camera control, gyro activation gates and inversion, all four paddle slots (including simultaneous presses), and the fallback View-button mapping when the mapper is disabled. Also check that missing/disabled sensors do not break ordinary buttons, axes or touchpads.
+
+Run the USB, Puck and Nereid device checks separately for every transport that will be advertised as supported. Record the device/receiver, firmware, transport, SDL DLL version/hash, VODKA commit and test result. The full software and packaging gate is in [todo.md](todo.md).
 
 For the full source trace see [implementation.md](implementation.md); for device and API call details see [protocol.md](protocol.md).
