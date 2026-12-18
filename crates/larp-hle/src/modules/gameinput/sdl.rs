@@ -29,7 +29,8 @@ use std::sync::mpsc::{RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::System::LibraryLoader::{FreeLibrary, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::Foundation::FreeLibrary;
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
 };
@@ -927,7 +928,7 @@ impl Raw {
                         && (api.get_gamepad_button)(gamepad, button)
                 }),
                 axes: {
-                    let mut axes = std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int));
+                    let axes = std::array::from_fn(|axis| (api.get_gamepad_axis)(gamepad, axis as c_int));
                     axes
                 },
             }
