@@ -1,66 +1,90 @@
-# Steam Controller — RC validation checklist
+# Steam Controller — RC release checklist
 
-**Branch:** `release-candidate/steamcontroller`
+**Branch:** release-candidate/steamcontroller
 
-This checklist covers verification of the features implemented in RC: input mapping, general low/high rumble, discrete trackpad effects and integration with the common GameInput controller wrapper.
+This page separates functionality already reported working in the current manual setup from the remaining work required for a release-quality acceptance record. A check mark in the first section reflects the current user-reported smoke test; it does not mean every transport or every test permutation has passed.
 
-## 1. Physical input acceptance
+## 1. Confirmed in the current manual setup
 
-For each supported transport, record a separate pass/fail result:
+- [x] Gyroscope camera input works.
+- [x] Left and right touchpad input works.
+- [x] Rear paddle input/actions work.
+- [x] Haptic feedback works in the tested setup.
 
-- [ ] USB controller — VID/PID `28DE:1302`.
-- [ ] Proteus Puck — VID/PID `28DE:1304`.
-- [ ] Nereid receiver — VID/PID `28DE:1305`.
-- [ ] Verify left/right touchpad coordinates and physical left-pad click.
-- [ ] Verify six standard gamepad axes and button mappings.
-- [ ] Verify left/right stick capacitive contact and left/right grip contact.
-- [ ] Verify all four rear paddles.
-- [ ] Verify gyro activation gates, inversion, sample-gap handling and camera output.
-- [ ] Verify accelerometer shake actions when the sensor is available.
-- [ ] Verify disconnect/reconnect clears per-device state and handles.
+The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA commit still need to be written into the release record. Do not extrapolate this single functional report to every supported USB/receiver transport.
 
-Record device firmware, Windows version, SDL 3.4.20 DLL SHA-256, VODKA commit, transport and logs.
+## 2. Required before release
 
-## 2. General rumble acceptance
+### A. Final source and automated checks
 
-- [ ] Send low-only, high-only, low+high and stop through GameInput.
-- [ ] Confirm the Steam Grip Rumble gate zeros both lanes.
-- [ ] Verify intensity values at 0%, 50%, 100% and 200%.
-- [ ] Verify held-request refresh, stop latency and reconnect behavior.
-- [ ] Identify which physical actuator(s) respond to the low and high SDL lanes.
-- [ ] Confirm no output continues after target selection changes.
+- [ ] Run the repository check script from a clean checkout: `.\scripts\check.ps1`.
+- [ ] Run the complete Windows CI/test workflow against the exact final RC commit and retain the result.
+- [ ] Confirm focused Steam mapper tests pass: D-pad/click gating, analog modes, camera deltas, gyro gates/timestamps, shake and paddles.
+- [ ] Confirm haptics tests pass: event generation, intensity conversion, report encoders and HID write helper behaviour.
+- [ ] Confirm shared GameInput tests pass: source selection, low/high rumble routing, target handoff and feedback mute.
+- [ ] Confirm there are no compiler warnings/errors or unexpected changes outside the RC branch.
 
-Do not assume the names low/high mean left/right grips. Record the observed physical mapping separately for USB, Puck and Nereid.
+### B. Real-device input matrix
 
-## 3. Discrete trackpad-output acceptance
+For every transport that will be advertised as supported, record a separate pass/fail result:
 
-- [ ] Confirm the optional SDL HIDAPI exports are present and an output handle opens for the exact SDL joystick path.
-- [ ] Verify left physical click and release output independently.
-- [ ] Verify right-pad movement ticks, initial-contact silence and stationary-touch silence.
-- [ ] Exercise the 0.006 normalized movement threshold and 16-update cooldown.
-- [ ] Verify the default `0x82` report bytes and selector values left=0/right=1.
-- [ ] If alternate encoders are retained in a test configuration, validate `0x81`, trackpad `0x83`, `0x84` and `0x85` independently with their own side tables.
-- [ ] Verify intensity adjustment, gain clamp, write failure, retry and recovery.
-- [ ] Confirm failure to open/write the optional output handle does not stop ordinary input or general rumble.
-- [ ] Confirm disconnect closes the optional handle.
+| Device / transport | VID:PID | Result |
+|---|---|---|
+| Steam Controller over USB | 28DE:1302 | [ ] |
+| Proteus Puck receiver | 28DE:1304 | [ ] |
+| Nereid receiver | 28DE:1305 | [ ] |
 
-A successful `SDL_hid_write` result is not physical actuator evidence. Use report capture and direct observation of the controller response.
+For each tested transport:
 
-## 4. Shared GameInput wrapper regression
+- [ ] Verify all ordinary buttons and six axes, including the View-button fallback when the Steam mapper is disabled.
+- [ ] Verify left-pad D-pad mode, analog hybrid mode and analog absolute mode.
+- [ ] Verify right-pad camera movement, including fresh baseline after touch-up/touch-down.
+- [ ] Verify gyro activation from each configured gate, independent X/Y inversion and no large jump after a missed sensor interval.
+- [ ] Verify all four paddle slots independently and in simultaneous combinations.
+- [ ] Verify the accelerometer shake action when the sensor and action are enabled.
+- [ ] Verify basic controls still work when a sensor is unavailable or disabled.
+- [ ] Verify unplug/reconnect, sleep/wake where applicable, and a fresh mapper state after reconnect.
 
-- [ ] Verify the GameInput capability mask is `0x3` without native PlayStation extended-effect hooks.
-- [ ] Verify the mask is `0xF` when native PlayStation extended-effect hooks are active.
-- [ ] Verify Auto mode selects one physical rumble target and does not double-send.
+### C. Haptic and rumble acceptance
+
+- [ ] Verify GameInput low-only, high-only, low+high and stop requests independently.
+- [ ] Verify Grip Rumble off sends stop/zero and intensity values 0%, 50%, 100% and 200%.
+- [ ] Verify ordinary rumble refresh, stop latency and no stuck output after mute, target handoff, disconnect or application exit.
+- [ ] Verify left trackpad click and release independently.
+- [ ] Verify right trackpad movement tick, initial-contact silence, stationary-touch silence, movement threshold and cooldown.
+- [ ] Verify trackpad intensity limits and the default 0x82 report bytes/selectors.
+- [ ] Verify optional HIDAPI export/handle absence, failed write, retry and recovery.
+- [ ] Confirm that loss of trackpad HIDAPI output does not stop ordinary input or general rumble.
+- [ ] Identify and record physical actuator response to the low/high SDL lanes; do not assume they mean left/right grips.
+
+### D. Shared controller regressions
+
+- [ ] Verify ordinary non-Steam SDL controllers are unaffected.
+- [ ] Verify native PlayStation input, rumble and PadHaptics remain independent of the Steam SDL/HIDAPI path.
+- [ ] Verify Auto mode does not double-send to host and native HID counterparts.
 - [ ] Verify departed motor targets are stopped before replacement targets are used.
-- [ ] Verify feedback-strength mute invalidates queued rumble and preserves native PlayStation stop behavior.
-- [ ] Verify native PlayStation haptics remain independent of the Steam SDL path.
+- [ ] Verify feedback-strength mute invalidates queued output and no stale rumble resumes after unmute.
 
-## 5. Software and release verification
+### E. Release artifact
 
-- [ ] Run focused Steam mapper tests (D-pad, analog, camera, gyro, shake, paddles).
-- [ ] Run report encoder/intensity and HID write helper tests.
-- [ ] Run common GameInput source selection, motor target handoff and mute tests.
-- [ ] Run the complete Windows CI workflow against the final RC commit.
-- [ ] Attach the exact commit, toolchain, test commands/results, SDL version/hash, firmware, VID/PID, transport, report bytes and physical observations to the release record.
+- [ ] Build the clean package with `.\scripts\build-release.ps1`.
+- [ ] Test the extracted ZIP or installer on a clean Windows x64 environment, outside the source checkout.
+- [ ] Confirm the packaged SDL runtime is exactly 3.4.20 and record SDL3.dll SHA-256.
+- [ ] Confirm launcher settings persist and are projected to the game process after a fresh launch.
+- [ ] Smoke-test gyro, touchpads, paddles, general rumble and trackpad effects using the packaged artifact.
+- [ ] Verify release checksums and ensure the published source corresponds to the exact binary commit.
 
-No claim that the full suite or physical hardware matrix passed is made by this documentation update.
+## 3. Release record
+
+For each hardware result, record:
+
+- VODKA commit SHA and build artifact name;
+- controller/receiver model, VID:PID, firmware and transport;
+- Windows build and SDL 3.4.20 DLL SHA-256;
+- settings used (Steam mapper, gyro gates, paddle assignments and haptic toggles);
+- test case, pass/fail, observed behaviour and relevant log excerpt;
+- whether the check used a development build or the extracted release artifact.
+
+## 4. Release decision
+
+The current manual report establishes that the core feature set works in one test setup. The RC should be treated as release-ready only after the final-commit automated checks, advertised transport matrix, haptic stop/failure cases, shared-controller regressions and packaged-artifact smoke test have recorded results. If a transport is not tested, either test it before release or narrow the published support statement.
