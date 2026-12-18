@@ -2515,7 +2515,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     }
     let feedback = Feedback::current();
     if !feedback.enabled() {
-            return;
+        return;
     }
     let [low, high, left_trigger, right_trigger] = if params.is_null() {
         [0.0; 4]
