@@ -16,9 +16,14 @@ Implementation note: SDL 3.4.20 remains the only version accepted for the curren
 
 ## P2 — SDL event ownership and isolation
 
-- [ ] Audit process-wide SDL event enablement and queue ownership.
-- [ ] Avoid changing event state that can interfere with other SDL consumers in the same process.
-- [ ] Add a regression test or an isolated integration test for event ownership where feasible.
+- [x] Audit process-wide SDL event enablement and queue ownership.
+- [x] Avoid changing event state that can interfere with other SDL consumers in the same process.
+- [x] Observe timestamped sensor updates with `SDL_AddEventWatch` instead of removing them from the host queue with `SDL_PeepEvents(SDL_GETEVENT)`.
+- [x] Stop changing process-wide joystick/gamepad/event enablement; respect the host's current sensor-event enablement.
+- [x] Add unit coverage for the passive sensor watcher callback.
+- [ ] Add an isolated SDL integration test proving the host can still retrieve sensor events after this module observes them.
+
+Implementation note: the watcher is installed only when Steam Controller support is requested and the host has already enabled `SDL_EVENT_GAMEPAD_SENSOR_UPDATE`. It never vetoes or consumes events. When the host has disabled sensor updates, Steam gyro data is unavailable and the module logs a warning rather than changing the host's event policy.
 
 ## P2 — HID haptics safety and validation
 
