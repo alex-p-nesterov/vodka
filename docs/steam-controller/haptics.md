@@ -5,6 +5,8 @@
 
 This page describes the two Steam Controller output paths currently implemented in VODKA: general game rumble and discrete trackpad effects. Report layouts are based partly on community reverse-engineering material, not an official Valve application specification.
 
+**Manual status:** haptic feedback is reported working in the current test setup. This page keeps ordinary GameInput rumble and discrete trackpad effects separate; the release checklist must still verify both paths independently on each transport included in the release.
+
 ## 1. Output inventory
 
 | Output path | Producer | Transport |
@@ -79,13 +81,21 @@ If SDL lacks optional HIDAPI exports or cannot open the output handle, trackpad 
 
 A positive `SDL_hid_write` result is a host-side transport result only. It is not proof of physical actuator response.
 
-## 5. Verification
+## 5. Verification and release acceptance
 
-Software tests cover semantic event selection, intensity conversion, report encoding and selected HID write helper behavior. This is not a statement that the complete suite passed or that the output has been physically validated.
+The current manual report confirms working haptic feedback in the tested setup. The source also contains focused tests for event selection, intensity conversion, report encoding and selected HID write helpers. This status does not establish that every supported transport, firmware revision or output mode has passed.
 
-Hardware validation should identify the exact transport and firmware, verify left/right trackpad effects independently, record report bytes and logs, test release/cooldown behavior, and confirm ordinary input survives output failure.
+Before release, verify these independently:
 
-See [protocol.md](protocol.md) for report layouts and [implementation.md](implementation.md) for the call sequence. Remaining acceptance work is tracked in [todo.md](todo.md).
+- General rumble: low-only, high-only, low+high, stop, feedback mute, Grip Rumble off, and intensity at 0%, 50%, 100% and 200%.
+- Trackpad effects: left click and release; right-pad movement ticks; initial-contact and stationary-touch silence; movement threshold and cooldown; minimum/maximum intensity.
+- Failure handling: missing HIDAPI export, failed open, failed write, retry/recovery and continued ordinary input when trackpad output is unavailable.
+- Lifecycle: unplug/reconnect, application exit, source-target handoff and mute must not leave an actuator running.
+- Transport coverage: record USB, Puck and Nereid results separately for every transport included in the release.
+
+Record the exact device/receiver, firmware, transport, VODKA commit, SDL 3.4.20 DLL SHA-256, observed effect and relevant log output. A successful SDL HIDAPI write is not by itself proof of a physical response. Do not infer a left/right physical actuator mapping from the low/high API parameter names.
+
+See [protocol.md](protocol.md) for report layouts and [implementation.md](implementation.md) for the call sequence. The complete release gate is tracked in [todo.md](todo.md).
 
 ## References
 
