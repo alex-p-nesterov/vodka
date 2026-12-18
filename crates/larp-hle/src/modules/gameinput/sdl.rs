@@ -1480,8 +1480,10 @@ mod tests {
 
         let resumed_at = first_retry + GYRO_SENSOR_RETRY_INTERVAL + Duration::from_millis(5);
         assert!(watchdog.note_sample(10, resumed_at));
-        assert!(!watchdog.note_sample(10, resumed_at + Duration::from_secs(1)),
-            "a repeated sensor timestamp is not progress");
+        assert!(
+            !watchdog.note_sample(10, resumed_at + Duration::from_secs(1)),
+            "a repeated sensor timestamp is not progress"
+        );
         assert!(!watchdog.should_retry(true, resumed_at + Duration::from_millis(500)));
         assert!(watchdog.should_retry(true, resumed_at + GYRO_SENSOR_RETRY_INTERVAL));
     }
@@ -1495,7 +1497,10 @@ mod tests {
         assert!(first.touch.down);
         assert!(first.error.is_none());
 
-        let transient = state.update(Err("temporary SDL read failure".into()), start + Duration::from_millis(50));
+        let transient = state.update(
+            Err("temporary SDL read failure".into()),
+            start + Duration::from_millis(50),
+        );
         assert!(transient.touch.down, "brief failure must not look like a finger-up event");
         assert!(transient.error.is_some());
 
@@ -1503,15 +1508,24 @@ mod tests {
         assert!(still_inside_grace.touch.down);
         assert!(still_inside_grace.error.is_none(), "warn once per failure streak");
 
-        let expired = state.update(Err("still failing".into()), start + TOUCHPAD_READ_GRACE + Duration::from_millis(1));
+        let expired = state.update(
+            Err("still failing".into()),
+            start + TOUCHPAD_READ_GRACE + Duration::from_millis(1),
+        );
         assert!(!expired.touch.down, "a persistent read failure must not leave the contact stuck");
 
-        let recovered = state.update(Ok(contact), start + TOUCHPAD_READ_GRACE + Duration::from_millis(2));
+        let recovered = state.update(
+            Ok(contact),
+            start + TOUCHPAD_READ_GRACE + Duration::from_millis(2),
+        );
         assert!(recovered.touch.down);
         assert!(recovered.recovered);
         assert!(recovered.error.is_none());
 
-        let released = state.update(Ok(super::super::steam::Touch::default()), start + TOUCHPAD_READ_GRACE + Duration::from_millis(3));
+        let released = state.update(
+            Ok(super::super::steam::Touch::default()),
+            start + TOUCHPAD_READ_GRACE + Duration::from_millis(3),
+        );
         assert!(!released.touch.down, "a successful down=false sample is an immediate real release");
     }
 
