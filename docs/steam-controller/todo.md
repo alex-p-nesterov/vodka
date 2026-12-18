@@ -42,7 +42,7 @@ Firmware, exact tested artifact name/run, exact VODKA source commit and SDL3.dll
 - [ ] Review focused edge-case tests for mapper gates/math, timestamp handling, haptic event/report encoding, HID write failures and sensor/touchpad recovery helpers.
 - [ ] Confirm there are no new compiler warnings/errors or unintended changes outside the intended Steam Controller scope.
 
-A successful earlier Windows release build is documented in docs/development/windows-release.md, but it predates the final RC3 source snapshot. The final Windows Checks and Linux Checks both passed for the exact current `main` SHA; neither result is a Windows release artifact. Record the final artifact's exact provenance before publishing.
+A successful earlier Windows release build is documented in docs/development/windows-release.md, but it predates the final RC3 source snapshot. The final Windows Checks and Linux Checks both passed for the exact Steam Controller source SHA now contained in `main`; neither result is a Windows release artifact. Record the final artifact's exact provenance before publishing.
 
 ## 3. Remaining edge-case coverage
 
