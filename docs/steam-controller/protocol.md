@@ -28,10 +28,10 @@ The SDL adapter reads the standard gamepad axes in this order:
 | 1 | Left stick Y | Negated before normalization; up is positive |
 | 2 | Right stick X | `raw / 32767`, clamped to -1..1 |
 | 3 | Right stick Y | Negated before normalization; up is positive |
-| 4 | Left trigger | `raw / 32767`, clamped to 0..1 |
-| 5 | Right trigger | `raw / 32767`, clamped to 0..1 |
+| 4 | Additional analog input A | `raw / 32767`, clamped to 0..1 |
+| 5 | Additional analog input B | `raw / 32767`, clamped to 0..1 |
 
-The two analog trigger axes are forwarded as ordinary pad input. RC does not reinterpret their analog values as a trigger-vibration request.
+The two additional analog axes are forwarded as part of the ordinary pad input.
 
 The physical left touchpad click is SDL gamepad button 20. When the left-pad mapper owns the touchpad, this button becomes the mapper's click signal; otherwise the usual SDL View-button mapping remains. The four rear paddles are read from SDL buttons 16–19 and are separately assigned by the mapper.
 
@@ -49,7 +49,7 @@ The Triton SDL 3.4.20 mapping used by the source is:
 | MISC5 (24) | Left-grip capacitive touch |
 | MISC6 (25) | Right-grip capacitive touch |
 
-MISC5/MISC6 grip aliases are explicitly annotated in `sdl.rs`: the SDL 3.4.20 Triton mapping represents left grip touch as MISC5 and right grip touch as MISC6. These are touch-presence signals, not trigger rumble channels.
+MISC5/MISC6 grip aliases are explicitly annotated in `sdl.rs`: the SDL 3.4.20 Triton mapping represents left grip touch as MISC5 and right grip touch as MISC6. These are touch-presence signals, not motor output signals.
 
 Two touchpads are sampled through SDL's touchpad API. VODKA reads finger zero from touchpad index 0 (left) and index 1 (right), retaining the normalized x/y coordinates and contact state. Coordinates are used by the mapper, not forwarded as raw touch reports to the game.
 
@@ -90,7 +90,7 @@ The Windows loader obtains function exports from the selected `SDL3.dll` and val
 | `SDL_GetGamepadName` | `(gamepad: Gamepad) -> *const c_char`; diagnostics only, not device matching |
 | `SDL_GetGamepadVendorForID` / `SDL_GetGamepadProductForID` | `(id: u32) -> u16`; hardware identity |
 | `SDL_GetGamepadButton` | `(gamepad: Gamepad, button: c_int) -> bool`; digital/paddle/contact input |
-| `SDL_GetGamepadAxis` | `(gamepad: Gamepad, axis: c_int) -> i16`; sticks and analog triggers |
+| `SDL_GetGamepadAxis` | `(gamepad: Gamepad, axis: c_int) -> i16`; stick and additional analog axes |
 | `SDL_GetNumGamepadTouchpads` | `(gamepad: Gamepad) -> c_int`; checks available touchpads |
 | `SDL_GetGamepadTouchpadFinger` | `(gamepad, touchpad, finger, down*, x*, y*, pressure*) -> bool`; samples a touch contact |
 | `SDL_GamepadHasSensor` / `SDL_SetGamepadSensorEnabled` | `(gamepad, sensor) -> bool` / `(gamepad, sensor, enabled) -> bool`; sensor capability and activation |
@@ -136,7 +136,7 @@ The selector is zero-based and specific to this report family. The mapper's defa
 
 ### 5.3 Optional trackpad report encoders
 
-The runtime can select additional trackpad encoders through internal environment settings. These are alternate encodings of the mapper's discrete trackpad events, not trigger-rumble destinations.
+The runtime can select additional trackpad encoders through internal environment settings. These are alternate encodings of the mapper's discrete trackpad events.
 
 | Report | Encoded effect | Side table in this report |
 |---|---|---|
@@ -145,7 +145,7 @@ The runtime can select additional trackpad encoders through internal environment
 | `0x84` | Finite logarithmic sweep; tick 150→320 Hz, click 110→260 Hz, 80 ms | Left=0, right=1 |
 | `0x85` | Script selection (IDs 1..16) with gain | Left=0, right=1 |
 
-Report families have distinct layouts and side tables. Do not copy the `0x81` side mapping into `0x82` or `0x83`. Crucially, **RC's `0x83` trackpad selector remains 0/1**. The deleted trigger-to-grip implementation used a separate 0x83 layout with grip-side values; that implementation is not present in this branch.
+Report families have distinct layouts and side tables. Do not copy the `0x81` side mapping into `0x82` or `0x83`. **RC's `0x83` trackpad selector is 0/1**.
 
 ## 6. Explicitly absent from RC
 
@@ -156,9 +156,9 @@ Report families have distinct layouts and side tables. Do not copy the `0x81` si
 - No native adaptive-trigger resistance or weapon/resistance-program translation.
 - No PCM stream setup/data reports `0x86`/`0x88`.
 
-The generic analog trigger input axes are still exposed as normal gamepad input. Their presence does not imply a rumble-output feature.
+The two additional analog input axes are exposed as part of the normal gamepad state.
 
-## 7. References
+## 6. References
 
 - [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
 - [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
