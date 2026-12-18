@@ -1,6 +1,9 @@
 name: Linux checks
 
 on:
+  push:
+    branches:
+      - 0.7.7/steamcontroller/rc.3
   pull_request:
     paths:
       - 'linux/**'

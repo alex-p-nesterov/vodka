@@ -7,6 +7,7 @@ on:
       - feature/steam-haptics-sdl-3.6.0
       - feature/dualsense-steam-pcm-bridge
       - 0.7.7/steamcontroller/rc.2
+      - 0.7.7/steamcontroller/rc.3
   pull_request:
     paths-ignore:
       - '**/*.md'

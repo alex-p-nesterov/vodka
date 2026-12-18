@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 0.7.7/steamcontroller/rc.2
+      - 0.7.7/steamcontroller/rc.3
     paths:
       - 'apps/**'
       - 'crates/**'
