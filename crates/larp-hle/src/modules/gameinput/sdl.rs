@@ -391,6 +391,59 @@ struct HidApi {
     close: unsafe extern "C" fn(HidDevice),
 }
 
+impl HidApi {
+    fn open(&self, id: u32) -> Option<HidDevice> {
+        // SAFETY: SDL returns a borrowed path for this live joystick ID.
+        let path = unsafe { (self.get_joystick_path_for_id)(id) };
+        if path.is_null() {
+            return None;
+        }
+        // SAFETY: the path is the UTF-8 device path returned by SDL.
+        let handle = unsafe { (self.open_path)(path) };
+        (!handle.is_null()).then_some(handle)
+    }
+
+    fn close(&self, handle: HidDevice) {
+        // SAFETY: this is an open handle returned by SDL_hid_open_path.
+        unsafe { (self.close)(handle) };
+    }
+
+    fn write_report(&self, handle: HidDevice, report: &[u8]) -> Result<usize, c_int> {
+        // SAFETY: an open HIDAPI handle and a live report buffer.
+        let written = unsafe { (self.write)(handle, report.as_ptr(), report.len()) };
+        if hid_write_succeeded(written, report.len()) {
+            Ok(written as usize)
+        } else {
+            Err(written)
+        }
+    }
+}
+
+fn bind_hid_api(find: impl Fn(&CStr) -> Result<Export, String>) -> Option<HidApi> {
+    Some(HidApi {
+        get_joystick_path_for_id: unsafe {
+            std::mem::transmute::<Export, unsafe extern "C" fn(u32) -> *const c_char>(
+                find(c"SDL_GetJoystickPathForID").ok()?
+            )
+        },
+        open_path: unsafe {
+            std::mem::transmute::<Export, unsafe extern "C" fn(*const c_char) -> HidDevice>(
+                find(c"SDL_hid_open_path").ok()?
+            )
+        },
+        write: unsafe {
+            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int>(
+                find(c"SDL_hid_write").ok()?
+            )
+        },
+        close: unsafe {
+            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice)>(
+                find(c"SDL_hid_close").ok()?
+            )
+        },
+    })
+}
+
 /// The SDL functions used, with their signatures from SDL 3.4's headers.
 macro_rules! api {
     ($($field:ident: $name:literal => $ty:ty,)*) => {
@@ -404,30 +457,7 @@ macro_rules! api {
             fn bind(find: impl Fn(&CStr) -> Result<Export, String>) -> Result<Api, String> {
                 // Trackpad haptics are optional: missing HIDAPI exports must not
                 // prevent ordinary gamepad input from starting.
-                let hid = (|| -> Option<HidApi> {
-                    Some(HidApi {
-                        get_joystick_path_for_id: unsafe {
-                            std::mem::transmute::<Export, unsafe extern "C" fn(u32) -> *const c_char>(
-                                find(c"SDL_GetJoystickPathForID").ok()?
-                            )
-                        },
-                        open_path: unsafe {
-                            std::mem::transmute::<Export, unsafe extern "C" fn(*const c_char) -> HidDevice>(
-                                find(c"SDL_hid_open_path").ok()?
-                            )
-                        },
-                        write: unsafe {
-                            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int>(
-                                find(c"SDL_hid_write").ok()?
-                            )
-                        },
-                        close: unsafe {
-                            std::mem::transmute::<Export, unsafe extern "C" fn(HidDevice)>(
-                                find(c"SDL_hid_close").ok()?
-                            )
-                        },
-                    })
-                })();
+                let hid = bind_hid_api(&find);
                 let version = {
                     let f = find(c"SDL_GetVersion")?;
                     // SAFETY: SDL_GetVersion returns SDL's encoded version integer.
@@ -591,21 +621,12 @@ impl Api {
     /// this joystick. On Windows HIDAPI opens with shared read/write access,
     /// so this output handle does not take ownership of SDL's input stream.
     fn open_haptics(&self, id: u32) -> Option<HidDevice> {
-        let hid = self.hid?;
-        // SAFETY: SDL returns a borrowed path for this live joystick ID.
-        let path = unsafe { (hid.get_joystick_path_for_id)(id) };
-        if path.is_null() {
-            return None;
-        }
-        // SAFETY: the path is the UTF-8 device path returned by SDL.
-        let handle = unsafe { (hid.open_path)(path) };
-        (!handle.is_null()).then_some(handle)
+        self.hid?.open(id)
     }
 
     fn close_haptics(&self, handle: HidDevice) {
         if let Some(hid) = self.hid {
-            // SAFETY: this is an open handle returned by SDL_hid_open_path.
-            unsafe { (hid.close)(handle) };
+            hid.close(handle);
         }
     }
 
@@ -621,8 +642,7 @@ impl Api {
         let report = encode_trackpad_effect_report(side, effect, kind, script_id);
         let (Some(hid), Some(handle)) = (self.hid, handle) else { return Err(-1) };
         // SAFETY: an open HIDAPI handle and a fixed, typed report buffer.
-        let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
-        if hid_write_succeeded(written, report.len()) { Ok(written as usize) } else { Err(written) }
+        hid.write_report(handle, &report)
     }
 
     /// Reads one finger from one of Triton's two SDL touchpads.
