@@ -14,14 +14,12 @@ validated on every supported transport.
 1. [Mapper and input behavior](mapper.md) — setup, supported transports,
    launcher settings, touchpads, gyro, paddles and troubleshooting.
 2. [Haptics and output transport](haptics.md) — rumble, trackpad effects,
-   trigger-to-grip tones, output ownership and evidence boundaries.
-3. [Haptics implementation notes](haptics-diagnostics.md) — source routing,
-   report translation and current implementation constraints.
-4. [SDL runtime compatibility](runtime.md) — exact SDL 3.4.20 requirement,
+   output ownership and evidence boundaries.
+3. [SDL runtime compatibility](runtime.md) — exact SDL 3.4.20 requirement,
    input mapping and raw-HID output transport.
-5. [Runtime architecture](shared-haptics-architecture.md) — Steam-specific
+4. [Runtime architecture](shared-haptics-architecture.md) — Steam-specific
    data paths, thread ownership and invariants.
-6. [Remaining work](todo.md) — 1.0 hardware acceptance evidence and optional
+5. [Remaining work](todo.md) — 1.0 hardware acceptance evidence and optional
    post-1.0 extensions.
 
 ## 1.0 compatibility envelope
@@ -54,7 +52,6 @@ the gamepad service. The managed package and SHA-256 pin are unchanged. See
 | Input mapping | Touchpads, left-pad D-pad/analog modes, right-pad camera, gyro gates, sticks, four paddles and shake action | USB/Puck input operation was reported in earlier project testing; this documentation pass did not repeat it |
 | General rumble `0x80` | SDL low/high rumble path with Steam-specific scaling | Physical actuator mapping not recorded |
 | Trackpad effects `0x82` | Semantic click/tick events, typed report encoding and HIDAPI output | Not physically validated on USB/Puck/Nereid |
-| Trigger haptics `0x83` | Generic GameInput L2/R2 rumble channels translated to finite grip-side tones | Not physically validated on USB/Puck/Nereid |
 | SDL runtime | Exact 3.4.20 gate; MISC3–MISC6 contacts; raw HIDAPI output for short haptic reports | Requires the pinned 3.4.20 runtime |
 
 A passing unit test or successful SDL/HID write is not proof that a physical
@@ -69,11 +66,8 @@ See the [remaining work](todo.md) for the outstanding 1.0 acceptance record.
   state, camera deltas and typed haptic events.
 - Input continues through VODKA's existing GameInput/pad path. Relative camera
   movement is accumulated by VODKA, not sent as OS cursor motion.
-- General rumble, discrete trackpad effects and L2/R2-to-grip tones are
-  separate output paths with distinct report semantics.
-- L2/R2-to-grip tones consume generic GameInput rumble channels. They are an
-  emulation through grip-side actuators, not adaptive trigger resistance, and
-  do not inspect DualSense or other controller-specific trigger programs.
+- General rumble and discrete trackpad effects are separate output paths
+  with distinct report semantics.
 
 ## Launcher settings
 
@@ -85,7 +79,6 @@ has an independent switch.
 |---|---|---:|
 | Steam Controller 2026 | Enables the Triton mapper | Off |
 | Steam Controller Trackpad Haptics | Discrete trackpad click/tick feedback | Off |
-| Steam Controller Trigger Haptics | L2/R2-to-grip tone route | Off |
 | Grip Rumble | Normal SDL low/high rumble path | On (effective only with mapper enabled) |
 | Grip Rumble Intensity | Scales low/high rumble channels | 100% |
 | Trackpad Haptic Intensity | Scales click/tick effects; +50% is neutral | +50% |
