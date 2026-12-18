@@ -1,182 +1,177 @@
-# Steam Controller (2026 / Triton): mapper and input — 1.0
+# Steam Controller (2026 / Triton): mapper and input — RC
 
-**Status snapshot:** 2026-12-17  
-**Release baseline:** `Steam Controller 1.0`  
-**Branch reviewed:** `release-candidate/steamcontroller-3`
+**Branch:** `release-candidate/steamcontroller`  
+**Runtime:** Windows x64, exactly SDL 3.4.20  
+**Implementation:** `crates/larp-hle/src/modules/gameinput/steam.rs` and `gameinput/sdl.rs`.
 
-This guide describes the 1.0 input mapper. The support boundary is Windows x64
-over USB or a supported Puck/Nereid receiver, using exactly SDL 3.4.20.
+The Steam mapper is a translator inside VODKA's existing SDL gamepad source. It converts the supported controller's SDL buttons, axes, touchpads and sensors into the existing GameInput pad state, camera-look deltas and optional discrete trackpad haptic events. It does not create a second gamepad-input backend.
 
-VODKA runs the mapper inside its existing SDL3 gamepad polling service. It
-does not use Steamworks or Steam Input as a runtime dependency, and it does not
-create a second gamepad-input backend. The mapper is opt-in.
+## 1. Compatibility and requirements
 
-## Compatibility and requirements
+VODKA matches hardware identifiers, not a controller display name:
 
-The mapper matches hardware IDs, not the controller's display name:
-
-| VID | PID | Connection |
+| VID | PID | Device / transport |
 |---|---|---|
 | `0x28DE` | `0x1302` | USB controller |
-| `0x28DE` | `0x1304` | Proteus Puck |
+| `0x28DE` | `0x1304` | Proteus Puck receiver |
 | `0x28DE` | `0x1305` | Nereid receiver |
 
-Native Steam Controller Bluetooth PID `0x1303` is not enabled. Linux support
-is not claimed. This does not disable ordinary Bluetooth XInput-compatible
-controllers.
+Native Steam Controller Bluetooth PID `0x1303` is not enabled. Linux support is not claimed. Ordinary Bluetooth XInput-compatible pads are unaffected.
 
-The Steam Controller path accepts **exactly SDL 3.4.20**. The loader rejects
-any other reported SDL version before starting the gamepad service. The
-managed runtime package remains SHA-256 pinned; this branch does not update
-its binary or hash. See [runtime compatibility](runtime.md).
+The runtime accepts exactly SDL 3.4.20. The loader reads the reported version from `SDL_GetVersion` and rejects any other value before starting the gamepad service. `LARP_SDL_PATH`, when used, names a directory containing `SDL3.dll`, not a DLL filename. See [runtime.md](runtime.md) and [protocol.md](protocol.md).
 
-VODKA loads `SDL3.dll` from its runtime folder or from the directory named by
-`LARP_SDL_PATH`. The latter is a directory, not a DLL filename. Any custom
-runtime must be tested separately and its exact version and SHA-256 recorded.
+## 2. Enable and configure
 
-## Enable the mapper
+Open **Settings → Controller → Steam Controller (2026)**.
 
-In the desktop launcher, open **Settings → Controller → Steam Controller
-(2026)**.
-
-The relevant switches are independent:
-
-| Launcher setting | Purpose | Default for new/missing settings |
+| Setting | Role | Default |
 |---|---|---:|
-| **Steam Controller 2026** | Enables the Triton input mapper | Off |
-| **Steam Controller Trackpad Haptics** | Enables discrete trackpad click/tick feedback | Off |
+| Steam Controller 2026 | Global mapper enable | Off |
+| Left touchpad mapper | Enables left-pad D-pad/analog mapping | On when mapper enabled |
+| Left mode | `dpad` or `analog` | D-pad |
+| Left analog algorithm | `hybrid` or `absolute` | Hybrid |
+| Left sensitivity | Analog vector scaling | 1.0 |
+| Left dead zone | Analog dead zone / D-pad center threshold | 0.10 |
+| Right touchpad | Relative camera input gate | On |
+| Right sensitivity | Camera delta scale | 1400 |
+| Gyroscope Camera | Global gyro feature | On |
+| Gyro sensitivity / dead zone | Integrated camera response | 5.0 / 0.025 |
+| Gyro activation gates | Right pad, right stick, left stick, left/right grip touch | Right pad and right stick on; others off |
+| Rear paddles | Four independent button/gyro actions | None |
+| Accelerometer Shake Action | Shake-to-button or shake-to-gyro | Off |
+| Steam Controller Trackpad Haptics | Discrete left click/right movement output | Off |
+| Trackpad Haptic Intensity | Event amplitude adjustment | +50% (neutral) |
+| Grip Rumble | Ordinary SDL low/high rumble gate | On |
+| Grip Rumble Intensity | Ordinary low/high scale | 100% |
 
-**Trackpad Haptic Intensity** uses +50% as the neutral point (no gain change).
-The selectable range remains -10% to +100% in 10% steps. The left pad emits
-haptics only on physical click/release; left-pad movement and sector changes
-are silent. The right pad emits sparse movement ticks during camera control.
+Trackpad haptics default off. Grip Rumble is separate; it only becomes effective through the Steam mapper's SDL rumble branch. It does not enable trigger rumble, adaptive triggers or trackpad effects.
 
-The input settings also include left-pad mode and sensitivity, right-pad
-camera sensitivity, gyro settings and rear-paddle assignments. Changes take
-effect on the next game launch.
+Configuration is projected to `LARP_*` environment variables by the launcher before process startup. The SDL thread parses its `steam::Settings` once during startup; newly changed values take effect on the next game launch.
 
-New configurations and older configurations that do not contain the
-`steamHaptics` field default to **off**. A previously saved explicit value
-is preserved; therefore, an existing configuration with trackpad haptics
-already set to `true` remains enabled until the user turns it off.
+## 3. End-to-end input path
 
-### Grip rumble and accelerometer controls
+1. The existing SDL polling thread initializes the pinned SDL runtime and enumerates gamepads.
+2. It reads VID/PID using SDL and matches the Steam device predicate.
+3. For each matching device, it creates a per-pad Steam processor and enables only the requested, available sensors.
+4. Every polling tick reads the raw button/axis state and touchpad contacts. Sensor events are drained separately when required.
+5. The adapter builds a normalized `steam::Input` and calls `Processor::update(input, pad_state, settings)`.
+6. The returned `PadState` is published through the existing common source snapshot. Mouse-look deltas go to VODKA's camera accumulator. Optional haptic events are encoded/written by the SDL owner thread.
+7. General rumble requests are handled by the same SDL owner thread through `SDL_RumbleGamepad`.
 
-The Controller settings page exposes **Grip Rumble** and **Grip Rumble
-Intensity**. They gate and scale the ordinary SDL low/high rumble path for
-the Steam Controller; they are separate from trackpad haptics. The defaults
-are enabled and 100% scaling.
-The physical actuator mapping of the low/high channels is not yet confirmed.
+The SDL loop polls at approximately 1 ms. The shared GameInput wrapper continues to consume source snapshots on its own existing poll schedule. The mapper does not feed OS cursor movement.
 
-**Accelerometer Shake Action** is configurable in the launcher and defaults
-to **Off**. Selecting an action enables SDL accelerometer sampling. A
-deliberate shake can emit the selected gamepad button; selecting **Gyro while
-shaking** opens a temporary gyro activation gate, which still requires
-**Gyroscope Camera** to be enabled.
+## 4. SDL button, axis and contact mapping
 
-## Input architecture
+### Axes
 
-The existing SDL polling thread owns SDL initialization, device enumeration,
-sampling and rumble calls. It polls at a 1 ms cadence. The Steam mapper is a
-state translator: it converts SDL samples into VODKA's existing `PadState`,
-relative camera deltas and typed haptic events.
+The mapper reads six standard axes in this order:
 
-The data path is:
+| Axis | Signal | Converted value |
+|---:|---|---|
+| 0 | Left stick X | -1..1 |
+| 1 | Left stick Y | -1..1; Y inverted so up is positive |
+| 2 | Right stick X | -1..1 |
+| 3 | Right stick Y | -1..1; Y inverted so up is positive |
+| 4 | Left trigger | 0..1 |
+| 5 | Right trigger | 0..1 |
 
-1. SDL enumerates and opens a gamepad.
-2. VODKA matches the Triton VID/PID.
-3. SDL supplies ordinary buttons/axes, both touchpads and enabled sensor data.
-4. `gameinput/steam.rs` applies the configured mapper.
-5. The normal input path receives virtual pad state; relative camera movement
-   is added to VODKA's look accumulator, not sent as OS cursor motion.
-6. Discrete trackpad effects use the Steam-specific output path.
+Conversion is `raw / 32767`, clamped to the relevant range. The analog trigger axes remain ordinary gamepad inputs. They are not consumed as GameInput trigger rumble in RC.
 
-The SDL event queue is configured to enable only gamepad sensor-update events.
-The polling thread drains at most four batches of 64 events per poll and keeps
-the newest valid gyro/accelerometer sample per joystick instance and sensor.
-Compile-time assertions check the FFI event structure size and alignment.
-This bounds queue work per poll and avoids consuming ordinary button/window
-events.
+### Physical buttons and capacitive contacts
 
-### SDL 3.4.20 input mapping
-
-Triton capacitive contacts are exposed through device-specific MISC buttons:
-
-| SDL button | Signal |
+| SDL input | Meaning |
 |---|---|
-| MISC3 | Left-stick touch |
-| MISC4 | Right-stick touch |
-| MISC6 | Left-grip touch |
-| MISC5 | Right-grip touch |
+| Button 16 | Right upper paddle |
+| Button 17 | Left upper paddle |
+| Button 18 | Right lower paddle |
+| Button 19 | Left lower paddle |
+| Button 20 | Physical left touchpad click; maps to View when the mapper does not own it |
+| MISC3 (22) | Left-stick touch |
+| MISC4 (23) | Right-stick touch |
+| MISC5 (24) | Left-grip touch |
+| MISC6 (25) | Right-grip touch |
 
-The mapper does not expose separate digital trigger-click inputs; analog
-trigger axes are forwarded unchanged.
+The left-pad mapper consumes the physical click as a distinct click signal only while enabled. The ordinary View mapping remains when the mapper is disabled. Paddle buttons are kept out of the ordinary title button set and are interpreted by the mapper's four independent action slots.
 
-The physical left-pad click is read separately. With the Steam mapper enabled,
-it becomes the left-pad click input; with the mapper disabled, the ordinary
-SDL View mapping is retained. All four rear paddles are mapped independently.
+### Touchpads
 
-### Left touchpad
+SDL touchpad index 0 is treated as the left touchpad and index 1 as the right. VODKA reads finger zero's contact flag and normalized x/y position. Pressure is sampled by SDL but is not used by the current mapping rules.
 
-Two modes are available:
+## 5. Left touchpad modes
 
-- **8-way D-pad:** a physical pad click is required. Touching or moving without
-  clicking does not press a direction. The sector is updated while the click
-  remains held; crossing into another sector releases the previous direction.
-  Hysteresis reduces switching around sector boundaries.
-- **Analog:** Hybrid mode uses the first touch point as a temporary stick
-  center. Absolute mode maps position relative to the pad center. Releasing
-  the finger returns the virtual stick to neutral.
+### 5.1 Eight-way D-pad
 
-The physical left stick remains available. The touchpad's virtual-stick vector
-only takes precedence when it is at least as strong as the physical-stick
-vector. The left-pad mapper can be disabled independently.
+The left pad acts as an eight-way D-pad only while the physical pad click is held. Touching or moving without clicking does not press a direction. The normalized coordinate is divided into directional sectors with a center dead zone and hysteresis; the current sector is retained near sector boundaries to avoid flicker.
 
-### Right touchpad and gyro
+While clicked, a sector change changes the mapped direction button. A release clears the virtual direction. Direction-sector movement is not a haptic event; only the physical click/release transition can create a trackpad click effect when haptics are enabled.
 
-The right pad generates relative camera input. The first contact establishes
-a baseline; it does not create a jump. Lifting the finger clears the baseline.
-The right pad does not move the Windows desktop cursor. During camera
-movement, the right pad emits sparse haptic ticks. The left pad remains
-independent: physical click/release feedback works, while left-pad movement
-and D-pad sector changes do not emit haptics.
+### 5.2 Analog mode
 
-The gyro integrates timestamped angular-velocity samples. The first sample
-establishes a baseline; repeated/older timestamps are ignored; very short
-intervals are skipped; and a gap over 35 ms re-baselines instead of applying
-catch-up movement. Horizontal and vertical inversion are independent.
+Analog mode turns the touch coordinate into a virtual left-stick vector.
 
-Gyro activation is an OR of the configured gates: right-pad contact,
-right-stick capacitive touch, and any rear paddle assigned to **Gyro while
-held**. Left-stick and grip touch can also be selected as gates in the runtime
-settings.
+- **Hybrid:** the first touch point becomes a temporary center. Moving away from the contact point moves the virtual stick; lifting the finger resets it.
+- **Absolute:** the center is the normalized pad center, `(0.5, 0.5)`. Position relative to that center becomes the stick vector.
 
-### Rear paddles
+The vertical axis is inverted to preserve the standard up-positive convention. Sensitivity and dead-zone are applied before clamping. The real left stick is never disabled: VODKA compares squared magnitudes of physical and virtual stick vectors and retains whichever is stronger.
 
-The four paddles—left upper, left lower, right upper and right lower—have
-independent assignments. Available actions include no action, supported
-gamepad buttons and **Gyro while held**. Multiple held paddles are processed
-together. Device removal clears per-device state.
+The physical pad click remains independent and can emit a click/release haptic event even in analog mode.
 
-## Troubleshooting
+## 6. Right touchpad camera
 
-- **No controller detected:** connect USB/Puck/Nereid before launching, then
-  check the VODKA log for VID/PID. Only `28DE:1302`, `28DE:1304` and
-  `28DE:1305` are matched.
-- **Touchpads or gyro are unavailable:** confirm the runtime contains the
-  Triton SDL driver and inspect warnings for unavailable touchpad/sensor APIs.
-  Native Bluetooth PID `0x1303` is not supported by this mapper.
-- **Duplicate or remapped input:** disable Steam Input for VODKA in Steam's
-  per-game settings and reconnect the controller.
+The first contact establishes a baseline and produces no camera jump. Each subsequent sample subtracts the previous normalized coordinate. Per-update movement is capped to ±0.25 per axis, multiplied by right-pad sensitivity and passed to `mouselook::add_controller_delta`.
 
-## Verification boundary
+The signal is relative camera input, not a Windows mouse event. Lifting the finger clears the baseline; the next contact begins a fresh baseline.
 
-Software tests cover D-pad sectors/click gating, analog-stick math, touchpad
-camera deltas, gyro gates/timestamps, paddle mapping, sensor-sample selection,
-haptic event selection, report encoders and queue bounds. The presence of
-these tests is not a claim that the current branch's complete test suite has
-passed.
+## 7. Gyroscope camera
 
-Steam Controller non-haptic input operation on USB/Puck was reported in
-earlier project testing. This documentation pass did not repeat that hardware
-test. Physical haptic acceptance is tracked separately in [todo.md](todo.md).
+The gyro is activated only when the global Gyroscope Camera option is enabled and at least one configured gate is active:
+
+- right touchpad contact;
+- right-stick capacitive touch;
+- left-stick capacitive touch;
+- left-grip capacitive touch;
+- right-grip capacitive touch;
+- a rear paddle assigned to **Gyro while held**;
+- an accelerometer shake action configured as **Gyro while shaking**.
+
+The sensor reports radians per second in controller axes. The processor uses sample timestamps rather than assuming a fixed frame interval. It skips very short intervals below 3.5 ms and re-baselines on gaps over 35 ms. This avoids applying noisy or stale sample deltas and prevents a large catch-up camera jump after a missed interval. X/Y inversion is independent. Sensitivity and dead zone shape the integrated response before it is quantized to camera counts.
+
+Sensor enablement is best-effort: if SDL reports that a sensor is absent or refuses to enable it, VODKA logs a warning while ordinary touchpad and button input continues.
+
+## 8. Accelerometer shake action
+
+Accelerometer sampling is requested only if a non-`none` shake action is configured. The processor tracks a slowly changing gravity estimate and examines the high-pass acceleration component for a deliberate shake. A cooldown prevents a single shake from generating repeated actions.
+
+Supported actions follow the same action parser as paddles: no action, a supported gamepad button, or gyro activation. This does not create haptic feedback; it is an input action.
+
+## 9. Rear paddles
+
+The four independent slots are ordered left upper, left lower, right upper and right lower. Each may be configured as:
+
+- `none`;
+- one of the supported gamepad buttons (A/B/X/Y, LB/RB, View/Menu, LS/RS);
+- `gyro` to activate gyro while the paddle is held.
+
+Multiple paddles are processed in one mapper update. Button assignments are merged into the virtual pad state; gyro assignments OR into the gyro activation gate. Device removal discards per-device mapper state.
+
+## 10. Interaction with output features
+
+The mapper can generate two classes of trackpad event: physical left-pad click/release, and sparse right-pad movement tick. It does not vibrate on left-pad movement or D-pad sector changes. See [haptics.md](haptics.md) for report encoding and intensity.
+
+The ordinary GameInput rumble path remains separate. It supplies low/high channels to SDL, gated/scaled by Grip Rumble. **No L2/R2 trigger-rumble emulation to grips or trackpads is present in RC.**
+
+## 11. Troubleshooting
+
+- **No Steam mapper activation:** verify the VID/PID is one of the three supported pairs and check the log; the display name is not the match key.
+- **SDL startup fails:** verify `SDL3.dll` is in the executable directory or the directory named by `LARP_SDL_PATH`, and that its reported version is exactly 3.4.20.
+- **No touchpad/sensor input:** confirm the transport and SDL runtime; check logs for sensor availability. Sensor failure should not disable ordinary buttons/axes.
+- **No trackpad effects:** enable both the mapper and Trackpad Haptics, reconnect/relaunch, and inspect raw-HID handle/write warnings.
+- **No general rumble:** check Grip Rumble and its intensity separately from Trackpad Haptics; the host/transport may refuse SDL rumble.
+- **Duplicate or remapped input:** disable Steam Input for VODKA in Steam's per-game settings and reconnect the controller.
+- **Unexpected lack of trigger vibration:** this is intentional in RC; the GameInput L2/R2-to-grip/trackpad prototype exists only on the separate feature branch.
+
+## 12. Verification boundary
+
+Software tests cover D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection, report encoders and bounded sensor-event handling. This documentation pass does not claim that the full suite passed or that all physical transports were retested.
+
+For the full source trace see [implementation.md](implementation.md); for device and API call details see [protocol.md](protocol.md).
