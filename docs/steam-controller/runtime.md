@@ -1,93 +1,120 @@
-# Steam Controller 1.0: SDL runtime and compatibility
+# Steam Controller: SDL runtime and host-call contract — RC
 
-**Status snapshot:** 2026-12-17  
-**Branch reviewed:** `release-candidate/steamcontroller-3`
+**Branch:** `release-candidate/steamcontroller`  
+**Primary implementation:** `crates/larp-hle/src/modules/gameinput/sdl.rs`.
 
-This page documents the SDL runtime required by the Steam Controller 1.0 path,
-its input mapping and its output transport.
+This page describes the host runtime and the native calls made by the Steam Controller adapter. For the full per-call signature inventory and Triton report layouts, see [protocol.md](protocol.md).
 
-See the [documentation home](README.md), [mapper and input guide](mapper.md),
-[haptics/output reference](haptics.md) and [remaining work](todo.md).
+## 1. Runtime contract
 
-## Runtime requirement
+- Platform scope: Windows x64.
+- Required runtime: **exactly SDL 3.4.20**.
+- Required DLL: `SDL3.dll`.
+- Default location: beside the running executable.
+- Override: `LARP_SDL_PATH`, which names the directory containing the DLL.
+- Version query: `SDL_GetVersion() -> c_int`; any version other than the encoded 3.4.20 value is rejected before the gamepad service starts.
 
-- The Steam Controller SDL path accepts **exactly SDL 3.4.20**.
-- The loader reads the version from `SDL_GetVersion` and rejects any other
-  version before initializing the gamepad service. This includes SDL 3.6.0+
-  and other 3.4.x patch releases.
-- The managed runtime remains the pinned SDL 3.4.20 package. Its binary and
-  SHA-256 pin are not changed by this branch.
-- `LARP_SDL_PATH` selects a directory containing `SDL3.dll`; it does not
-  bypass the exact-version check or the normal runtime integrity policy.
+The loader binds SDL exports dynamically. Missing required input/polling exports fail source initialization. The additional HIDAPI exports are optional: their absence disables discrete Triton output but must not prevent ordinary gamepad input from starting.
 
-The exact version gate is intentional. Do not replace the managed DLL with
-another SDL build unless the code, package pin, provenance and regression
-coverage are updated together.
+The managed runtime package and its SHA-256 integrity pin are separate packaging concerns; this Steam mapper change does not replace that binary or weaken the normal integrity policy. A custom DLL supplied through `LARP_SDL_PATH` still has to satisfy the exact version gate and must be validated independently.
 
-## SDL 3.4.20 input mapping
+## 2. Bound SDL API families
 
-| Capability | SDL 3.4.20 implementation |
-|---|---|
-| Gamepad enumeration, axes/buttons and touchpads | SDL Gamepad API |
-| Left-stick capacitive contact | MISC3 button |
-| Right-stick capacitive contact | MISC4 button |
-| Left-grip capacitive contact | MISC6 button |
-| Right-grip capacitive contact | MISC5 button |
-| Digital trigger clicks | Not exposed separately; analog trigger axes are forwarded unchanged |
-| Gyro and accelerometer | SDL sensor API and timestamped sensor events |
-| General rumble `0x80` | `SDL_RumbleGamepad` |
-| Trackpad effects (`0x82` default; `0x81`, `0x83`–`0x85` alternate reports) | Separate raw HIDAPI output handle |
+The adapter binds the SDL 3.4 API entry points it uses for:
 
-MISC3–MISC6 are used for the four stick/grip capacitive contacts. The
-Steam Controller mapper does not reinterpret MISC3/MISC4 as digital trigger
-clicks. The regular physical trackpad-click button is handled independently.
+**Initialization/lifecycle:** `SDL_SetMainReady`, `SDL_SetHint`, `SDL_Init`, `SDL_Quit`, `SDL_GetError`, `SDL_free`.
 
-## Output transport
+**Event polling:** `SDL_SetJoystickEventsEnabled`, `SDL_SetGamepadEventsEnabled`, `SDL_SetEventEnabled`, `SDL_PeepEvents`, `SDL_UpdateGamepads`.
 
-Trackpad haptics use a separate output-only HIDAPI handle opened from the
-SDL joystick path:
+**Enumeration and identity:** `SDL_GetGamepads`, `SDL_OpenGamepad`, `SDL_CloseGamepad`, `SDL_GamepadConnected`, `SDL_GetGamepadName`, `SDL_GetGamepadVendorForID`, `SDL_GetGamepadProductForID`.
 
-- Trackpad report `0x82` is encoded by VODKA and written through
-  `SDL_hid_write`.
-- General low/high rumble continues through `SDL_RumbleGamepad`.
-- The optional HIDAPI handle is output-only. VODKA does not read report
-  `0x44` from it, avoiding competition with SDL's input reader.
+**Input sampling:** `SDL_GetGamepadButton`, `SDL_GetGamepadAxis`, `SDL_GetNumGamepadTouchpads`, `SDL_GetGamepadTouchpadFinger`.
 
-A failed trackpad write is retried on a later eligible event. Failure to
-open or write the optional output handle must not disable ordinary controller
-input.
+**Sensors:** `SDL_GamepadHasSensor`, `SDL_SetGamepadSensorEnabled`.
 
-There is no PCM streaming path (`0x86`/`0x88`) in the Steam Controller 1.0
-implementation. Do not treat old PCM references as supported functionality.
+**Ordinary rumble:** `SDL_RumbleGamepad`.
 
-## Launcher and runtime integrity
+The exact Rust-side function pointer signatures, argument roles and conversions are catalogued in [protocol.md](protocol.md). The source uses explicit C ABI function pointer types and dynamic export lookup; these signatures must be rechecked whenever the SDL runtime is upgraded.
 
-The launcher exposes controller features under **Settings → Controller →
-Steam Controller (2026)**. The Steam Controller mapper and trackpad haptics are
-independent switches. They default off for new/missing settings. Grip Rumble
-defaults on but is effective only when the mapper is enabled.
+## 3. SDL ABI assumptions and sensor events
 
-The launcher does not provide an SDL version selector. The managed runtime
-remains the pinned 3.4.20 package. `LARP_SDL_PATH` can select a different
-directory, but the code still rejects a DLL whose reported version is not
-exactly 3.4.20. Do not weaken the runtime integrity mechanism or substitute a
-custom DLL without updating its provenance and hash.
+The adapter defines the SDL event structures locally. Compile-time checks pin the gamepad sensor event size to 48 bytes and the enclosing SDL event union to 128 bytes with 8-byte alignment. This prevents a mismatched declaration from silently corrupting the event buffer when SDL writes events into it.
 
-## Requirements before changing the SDL runtime
+Only `SDL_EVENT_GAMEPAD_SENSOR_UPDATE` is enabled for the mapper's sensor path. The queue drain is bounded to four batches of 64 events per poll. Samples are accepted only when:
+- the event type is the expected sensor-update event;
+- sensor is gyro or accelerometer;
+- timestamp is nonzero;
+- all three values are finite;
+- timestamp is newer than the stored sample for that device/sensor.
 
-1. Confirm the exact SDL source commit/release and Windows x64 build
-   provenance.
-2. Record the DLL's SHA-256 and add it through the normal runtime integrity
-   mechanism; do not weaken hash verification.
-3. Update the version gate and review all SDL ABI bindings against the
-   selected release.
-4. Test gamepad enumeration, touchpads, MISC3–MISC6 contacts, gyro and rumble.
-5. Test trackpad raw-HID output on USB and Puck/Nereid.
-6. Run the full Windows CI workflow and the Steam Controller hardware
-   regression matrix.
+The adapter keeps the newest sample per SDL joystick ID and sensor. It does not hand stale samples to the mapper. Sensor enablement is best effort and depends on both device capability and the return value of `SDL_SetGamepadSensorEnabled`.
 
-## References
+## 4. Device and thread lifecycle
 
-- [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
-- [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
-- [SDL HIDAPI](https://wiki.libsdl.org/SDL3/CategoryHIDAPI)
+The SDL source has one owner thread. That thread:
+1. initializes SDL and loads the dynamic API;
+2. enumerates and opens gamepads;
+3. matches supported Triton IDs using SDL VID/PID functions;
+4. samples controls and enabled sensors;
+5. runs the per-device Steam processor;
+6. calls SDL rumble and writes optional raw-HID output;
+7. closes both the optional output handle and gamepad on disconnect/teardown;
+8. calls `SDL_Quit` from the same thread that initialized it.
+
+The Steam processor itself is pure state translation. It has no SDL function pointers or native handles. The common GameInput poller receives the resulting snapshots through the existing source abstraction.
+
+## 5. Raw HIDAPI output handle
+
+The adapter looks up these optional SDL HIDAPI exports:
+
+- `SDL_GetJoystickPathForID(id)` obtains the exact device path SDL associated with the live joystick.
+- `SDL_hid_open_path(path)` opens a separate output handle.
+- `SDL_hid_write(handle, report, length)` writes a typed short haptic report.
+- `SDL_hid_close(handle)` closes the handle.
+
+The ordinary SDL gamepad handle remains the input owner. The extra handle is used for output only, so the mapper does not create a second input reader that competes with SDL. Opening a haptic handle is conditional on both a supported Steam device and enabled trackpad haptics.
+
+The output writer creates a byte vector from a closed set of report encoders. It does not pass arbitrary game-controlled report data to HIDAPI. A write failure logs one warning until output succeeds again; later eligible events may retry. The failure does not tear down the SDL pad or stop input. A successful return proves only that the host API accepted the bytes, not that an actuator responded.
+
+## 6. SDL rumble call
+
+General rumble uses:
+
+```c
+bool SDL_RumbleGamepad(SDL_Gamepad *gamepad,
+                       Uint16 low_frequency_rumble,
+                       Uint16 high_frequency_rumble,
+                       Uint32 duration_ms);
+```
+
+The VODKA binding uses an opaque gamepad pointer, two `u16` motor levels, a `u32` duration and a `bool` return. The Steam settings layer gates/scales the two levels independently before the call. A nonzero request is issued for 2000 ms and refreshed after one second while still held. A zero request sends a stop with duration zero.
+
+Do not infer that the low and high parameters are confirmed left/right grip outputs. Their physical mapping is still an explicit hardware-validation item.
+
+## 7. GameInput and SDL ownership boundary
+
+The GameInput callback and common rumble mailbox do not make SDL or HIDAPI calls. They publish motor values and route changes. The common output worker invokes the active source's rumble callback; the SDL source receives that request and performs the native call on the SDL owner thread.
+
+Discrete trackpad haptic events follow a different path: the SDL polling thread runs the pure mapper, receives a semantic effect, encodes the Triton short report and writes it through the separate HIDAPI handle.
+
+This split keeps:
+- GameInput source selection and host/HID rumble routing in the shared wrapper;
+- Steam mapping/state transitions in `steam.rs`;
+- SDL API calls and native handle lifecycle in `sdl.rs`;
+- native PlayStation trigger/PadHaptics output in its separate implementation.
+
+The Steam Controller branch does not advertise GameInput's independent L2/R2 rumble channels and has no trigger-to-grip or trigger-to-trackpad haptic consumer.
+
+## 8. Runtime change checklist
+
+Before changing SDL or HIDAPI bindings:
+
+1. Record the exact SDL release, source commit, Windows build provenance and DLL SHA-256.
+2. Update the managed runtime package/integrity pin through the normal packaging process.
+3. Review all declared function pointer signatures against the selected headers.
+4. Recheck event structure sizes/alignment, event type constants, sensor timestamps, touchpad access and VID/PID calls.
+5. Recheck HIDAPI path/handle behavior and report writes on each supported transport.
+6. Run software tests and the complete Windows CI workflow.
+7. Perform physical input and output tests separately on USB, Puck and Nereid; record actual actuator response.
+
+Do not weaken the version gate or integrity checks as a workaround for a mismatched runtime.
