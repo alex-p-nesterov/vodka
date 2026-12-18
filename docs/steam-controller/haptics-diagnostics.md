@@ -2,7 +2,7 @@
 
 **Status snapshot:** 2026-12-17  
 **Branch reviewed:** `release-candidate/steamcontroller-3`  
-**Scope:** current Steam trigger-to-grip translation and output constraints.
+**Scope:** generic GameInput L2/R2-to-grip translation and output constraints.
 
 This page explains the implemented Steam `0x83` output path. The current
 software behavior is part of the 1.0 baseline; optional enhancements are
@@ -29,11 +29,10 @@ PlayStation trigger hook or Steam trigger route is configured; otherwise it is
 `0x3` (low/high only). Changing a setting after the Hub exists does not
 rewrite this capability snapshot.
 
-## 2. Trigger source and data flow
+## 2. Generic trigger source and data flow
 
-The Steam consumer accepts two current sources.
-
-### Scalar GameInput source
+The Steam consumer has one source: GameInput's controller-agnostic
+`SetRumble(low, high, leftTrigger, rightTrigger)` callback.
 
 `gameinput.rs::set_rumble`  
 → `steam::set_trigger_rumble_levels(left, right)`  
@@ -41,54 +40,21 @@ The Steam consumer accepts two current sources.
 → `steam::trigger_rumble_levels()`  
 → SDL trigger-output translation.
 
-The callback stores L2/R2 independently of whether a PlayStation controller
-is connected. If feedback is muted, Steam trigger levels are cleared. When
-the native PlayStation route itself is active, the same scalar values also
-update its trigger state.
+The callback stores L2/R2 scalar channels independently of any connected
+physical controller. When feedback is muted, Steam trigger levels are cleared.
+The GameInput callback never performs SDL or HIDAPI I/O.
 
-### Native trigger-state source
+## 3. Scalar translation
 
-The existing `Pad::Apply` hook calls `playstation::capture` to retain the
-latest native program per trigger. The title generally sends these programs
-when an effect changes rather than every frame, so the latest program remains
-active until a later program or release replaces it.
+Each scalar is sanitized to a finite value in 0..1. Zero or invalid values
+stop renewal for that grip. Positive values are clamped to 1 and mapped to
+-23..0 dB. The left and right channels are independent and map to Triton grip
+sides 3 and 4 respectively.
 
-`playstation::triggers()` resolves the stored native program and scalar
-fallback independently for left and right. A native program wins for its own
-side; scalar trigger rumble can be used on the other side when no native
-program exists. The accessor is gated by release state, the global feedback
-gate and the source's runtime enabled/connected state.
-
-This is an existing source consumed by Steam. The Steam backlog does not
-include changes to that source implementation.
-
-### Steam consumer
-
-On each SDL polling tick, `Thread::trigger_haptics` obtains the latest Steam
-scalar fallback and resolved trigger state. It translates each side and sends
-`0x83` reports to connected Steam pads whose trigger route and HID output
-handle are enabled.
-
-## 3. Native program translation used by the Steam adapter
-
-The adapter deliberately supports only a narrow subset:
-
-| Encoded mode | Meaning in the source state | Steam adapter behavior |
-|---|---|---|
-| `0x00` | No encoded program | Use scalar GameInput fallback |
-| `0x05` | Explicit release | Return zero; stop renewing the tone |
-| `0x26` | Vibration | Decode active-zone mask and packed 3-bit amplitudes; use the maximum active-zone amplitude |
-| `0x21` | Feedback/resistance | Do not emulate; warn once and return zero |
-| `0x25` | Weapon/resistance | Do not emulate; warn once and return zero |
-| Other | Unknown or unsupported mode | Use scalar fallback |
-
-A native resistance program takes precedence over scalar fallback on that
-side and therefore produces no Steam tone while active. This avoids
-misrepresenting resistance as vibration.
-
-The source vibration frequency is not used by the current Steam adapter.
-Triton output uses a fixed 185 Hz carrier, 250 ms tone duration, left/right
-grip sides 3/4, 150 ms renewal and a 30 ms minimum gap for gain changes.
+The Steam adapter does not inspect PlayStation trigger state, DualSense
+payloads, resistance/weapon modes, per-zone vibration amplitudes or source
+frequency. This deliberately preserves the useful generic L2/R2 rumble
+channels without importing another controller's trigger semantics.
 
 ## 4. Output report and retry behavior
 
@@ -123,7 +89,7 @@ only host-side acceptance, not physical actuator response.
   than a per-device counter set.
 - SDL/HIDAPI handles remain owned by the SDL polling thread. The GameInput
   callback does not synchronously wait for a device write.
-- Software tests cover source translation, scalar fallback, release handling,
+- Software tests cover scalar sanitization/clamping, generic L2/R2 gain mapping,
   per-side report encoding, invalid-side/zero-level rejection and renewal
   cadence. Test presence does not establish that the current branch's complete
   test suite passed.
@@ -135,11 +101,7 @@ Optional post-1.0 changes and the hardware acceptance plan are documented in
 
 - [GameInput entry points](../../crates/larp-hle/src/modules/gameinput.rs) —
   trigger channel capability and `SetRumble` producer.
-- [Native trigger-state integration](../../crates/larp-hle/src/modules/gameinput/playstation.rs) —
-  capture and effective per-side trigger state.
-- [Trigger program encoder/state](../../crates/larp-hle/src/modules/gameinput/ps5_trigger.rs) —
-  encoded mode definitions and source-side effect conversion.
 - [Steam Controller source](../../crates/larp-hle/src/modules/gameinput/steam.rs) —
-  scalar trigger state and Steam mapper.
+  generic scalar trigger state and Steam mapper.
 - [Steam/Triton output implementation](../../crates/larp-hle/src/modules/gameinput/sdl.rs) —
-  trigger translation, `0x83` encoder and output lifecycle.
+  generic L2/R2 translation, `0x83` encoder and output lifecycle.
