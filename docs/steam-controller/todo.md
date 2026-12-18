@@ -72,7 +72,7 @@ For each tested transport:
 
 - [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller over direct USB, without a game restart.
 - [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller through the Proteus Puck receiver, without a game restart.
-- [ ] Verify ordinary non-Steam SDL controllers are unaffected.
+- [x] Flydigi Direwolf 2 (Bluetooth / XInput) remains functional as a non-Steam SDL controller — user-reported pass; other SDL controller models are not implied.
 - [ ] Verify native PlayStation input, rumble and PadHaptics remain independent of the Steam SDL/HIDAPI path — **not testable currently: no DualSense controller is available in the project hardware inventory.**
 - [ ] Verify Auto mode does not double-send to host and native HID counterparts.
 - [ ] Verify departed motor targets are stopped before replacement targets are used.
