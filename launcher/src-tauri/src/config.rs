@@ -116,7 +116,6 @@ pub struct LaunchOptions {
     pub ds_haptics: bool,
     pub steam_controller: bool,
     pub steam_haptics: bool,
-    pub steam_trigger_haptics: bool,
     pub steam_haptic_intensity: i16,
     pub steam_grip_rumble: bool,
     pub steam_grip_rumble_intensity: i16,
@@ -219,7 +218,6 @@ impl Default for LaunchOptions {
             ds_haptics: true,
             steam_controller: false,
             steam_haptics: false,
-            steam_trigger_haptics: false,
             steam_haptic_intensity: 50,
             steam_grip_rumble: true,
             steam_grip_rumble_intensity: 100,
@@ -928,12 +926,11 @@ mod tests {
     #[test]
     fn steam_controller_options_default_for_old_configs_and_round_trip() {
         let mut config: Config =
-            serde_json::from_str(r#"{"launch":{"lazyPipelines":true}}"#).unwrap();
+            serde_json::from_str(r#"{"launch":{"lazyPipelines":true,"steamTriggerHaptics":true}}"#).unwrap();
 
         // Missing Steam fields in an old config must not block startup.
         assert!(!config.launch.steam_controller);
         assert!(!config.launch.steam_haptics);
-        assert!(!config.launch.steam_trigger_haptics);
         assert_eq!(config.launch.steam_haptic_intensity, 50);
         assert!(config.launch.steam_left_enabled);
         assert_eq!(config.launch.steam_left_mode, "dpad");
@@ -942,7 +939,6 @@ mod tests {
 
         config.launch.steam_controller = true;
         config.launch.steam_haptics = false;
-        config.launch.steam_trigger_haptics = true;
         config.launch.steam_haptic_intensity = 40;
         config.launch.steam_left_mode = "analog".into();
         config.launch.steam_paddle_left_top = "gyro".into();
@@ -952,7 +948,7 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(saved["launch"]["steamController"], true);
         assert_eq!(saved["launch"]["steamHaptics"], false);
-        assert_eq!(saved["launch"]["steamTriggerHaptics"], true);
+        assert_eq!(saved["launch"].get("steamTriggerHaptics"), None);
         assert_eq!(saved["launch"]["steamHapticIntensity"], 40);
         assert_eq!(saved["launch"]["steamLeftEnabled"], true);
         assert_eq!(saved["launch"]["steamLeftMode"], "analog");
