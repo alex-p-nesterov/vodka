@@ -757,6 +757,107 @@ mod haptic_transport_tests {
         assert!(!hid_write_succeeded(-1, 4));
     }
 
+    thread_local! {
+        static FAKE_HID_NULL_PATH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static FAKE_HID_NULL_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static FAKE_HID_WRITE_RESULT: std::cell::Cell<c_int> = const { std::cell::Cell::new(4) };
+        static FAKE_HID_CLOSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    unsafe extern "C" fn fake_hid_path(_id: u32) -> *const c_char {
+        FAKE_HID_NULL_PATH.with(|value| {
+            if value.get() { std::ptr::null() } else { c"fake-device".as_ptr() }
+        })
+    }
+
+    unsafe extern "C" fn fake_hid_open(_path: *const c_char) -> HidDevice {
+        FAKE_HID_NULL_OPEN.with(|value| {
+            if value.get() { std::ptr::null_mut() } else { 1usize as HidDevice }
+        })
+    }
+
+    unsafe extern "C" fn fake_hid_write(_handle: HidDevice, _data: *const u8, _len: usize) -> c_int {
+        FAKE_HID_WRITE_RESULT.with(std::cell::Cell::get)
+    }
+
+    unsafe extern "C" fn fake_hid_close(_handle: HidDevice) {
+        FAKE_HID_CLOSE_COUNT.with(|value| value.set(value.get() + 1));
+    }
+
+    fn fake_hid_api() -> HidApi {
+        HidApi {
+            get_joystick_path_for_id: fake_hid_path,
+            open_path: fake_hid_open,
+            write: fake_hid_write,
+            close: fake_hid_close,
+        }
+    }
+
+    fn fake_export(name: &CStr) -> Option<Export> {
+        Some(unsafe {
+            if name == c"SDL_GetJoystickPathForID" {
+                std::mem::transmute::<unsafe extern "C" fn(u32) -> *const c_char, Export>(fake_hid_path)
+            } else if name == c"SDL_hid_open_path" {
+                std::mem::transmute::<unsafe extern "C" fn(*const c_char) -> HidDevice, Export>(fake_hid_open)
+            } else if name == c"SDL_hid_write" {
+                std::mem::transmute::<unsafe extern "C" fn(HidDevice, *const u8, usize) -> c_int, Export>(fake_hid_write)
+            } else if name == c"SDL_hid_close" {
+                std::mem::transmute::<unsafe extern "C" fn(HidDevice), Export>(fake_hid_close)
+            } else {
+                return None;
+            }
+        })
+    }
+
+    #[test]
+    fn missing_hidapi_exports_disable_only_the_optional_transport() {
+        for missing in [
+            c"SDL_GetJoystickPathForID",
+            c"SDL_hid_open_path",
+            c"SDL_hid_write",
+            c"SDL_hid_close",
+        ] {
+            let hid = bind_hid_api(|name| {
+                if name == missing {
+                    Err(format!("missing {}", name.to_string_lossy()))
+                } else {
+                    fake_export(name).ok_or_else(|| "unknown export".to_owned())
+                }
+            });
+            assert!(hid.is_none(), "missing export {} must disable HID output", missing.to_string_lossy());
+        }
+    }
+
+    #[test]
+    fn fake_hid_null_path_and_open_failure_return_no_handle() {
+        let hid = fake_hid_api();
+        FAKE_HID_NULL_PATH.with(|value| value.set(true));
+        assert!(hid.open(42).is_none());
+        FAKE_HID_NULL_PATH.with(|value| value.set(false));
+
+        FAKE_HID_NULL_OPEN.with(|value| value.set(true));
+        assert!(hid.open(42).is_none());
+        FAKE_HID_NULL_OPEN.with(|value| value.set(false));
+    }
+
+    #[test]
+    fn fake_hid_short_write_is_rejected_and_handle_can_be_reopened() {
+        let hid = fake_hid_api();
+        FAKE_HID_CLOSE_COUNT.with(|value| value.set(0));
+
+        let handle = hid.open(42).expect("fake HID open succeeds");
+        FAKE_HID_WRITE_RESULT.with(|value| value.set(3));
+        assert_eq!(hid.write_report(handle, &[0x82, 0, 1, 0xFD]), Err(3));
+        hid.close(handle);
+        FAKE_HID_CLOSE_COUNT.with(|value| assert_eq!(value.get(), 1));
+
+        FAKE_HID_WRITE_RESULT.with(|value| value.set(4));
+        let reopened = hid.open(42).expect("fake HID handle reopens");
+        assert_eq!(hid.write_report(reopened, &[0x82, 0, 1, 0xFD]), Ok(4));
+        hid.close(reopened);
+        FAKE_HID_CLOSE_COUNT.with(|value| assert_eq!(value.get(), 2));
+    }
+
     #[test]
     fn command_report_uses_zero_based_trackpad_indexes() {
         use super::super::steam::HapticEffect;
