@@ -1244,8 +1244,8 @@ impl Thread<'_> {
     /// reports to the Triton grip actuators. No controller-specific trigger
     /// program is inspected or required.
     fn trigger_haptics(&mut self) {
-        // Avoid polling global rumble state and taking the PlayStation trigger
-        // locks when no Steam Controller has an active grip-haptics route.
+        // Avoid polling shared GameInput rumble state when no Steam Controller
+        // has an active grip-haptics route.
         if !self.pads.iter().any(|pad| {
             pad.as_ref().is_some_and(|pad| pad.trigger_haptics.is_some())
         }) {
