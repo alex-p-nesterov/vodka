@@ -5,6 +5,8 @@
 
 This page describes the host runtime and the native calls made by the Steam Controller adapter. For the full per-call signature inventory and Triton report layouts, see [protocol.md](protocol.md).
 
+**Manual status:** the Steam input and haptic paths are reported working in the current test setup. Final acceptance still needs a clean packaged-runtime check and separate results for each advertised transport.
+
 ## 1. Runtime contract
 
 - Platform scope: Windows x64.
@@ -118,3 +120,16 @@ Before changing SDL or HIDAPI bindings:
 7. Perform physical input and output tests separately on USB, Puck and Nereid; record actual actuator response.
 
 Do not weaken the version gate or integrity checks as a workaround for a mismatched runtime.
+
+## 9. Final runtime smoke test
+
+Run this against the extracted release ZIP or installed package, not only from the development checkout:
+
+1. Confirm the bundled SDL3.dll reports exactly 3.4.20 and record its SHA-256.
+2. Launch with the normal packaged configuration; verify discovery, buttons, axes, both touchpads, gyro and paddles.
+3. Verify general rumble and discrete trackpad output separately.
+4. Unplug and reconnect the controller; verify that input and haptics recover without restarting VODKA and without stale output.
+5. Close the application while rumble/haptics have recently been active; confirm no output remains stuck.
+6. Repeat with trackpad HIDAPI output unavailable, where practical, and confirm ordinary input and general rumble continue.
+
+Do not change the SDL version gate or runtime integrity checks to make a local DLL load. Record the exact package, commit, SDL hash and test result in the release record.
