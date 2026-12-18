@@ -389,10 +389,9 @@ mod tests {
         export(Config::default(), &path).unwrap();
         let file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(file["name"], "Default");
-        assert_eq!(
-            file["launch"],
-            serde_json::to_value(crate::config::LaunchOptions::default()).unwrap()
-        );
+        let exported_launch: LaunchOptions =
+            serde_json::from_value(file["launch"].clone()).unwrap();
+        assert_eq!(exported_launch, LaunchOptions::default());
         assert_eq!(file["settings"], serde_json::json!({}));
         let path = root.path().join("Default.json");
         let (config, values) = edit(root.path(), Config::default(), Action::Import(path)).unwrap();
