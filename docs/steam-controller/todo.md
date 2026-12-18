@@ -3,7 +3,7 @@
 **Branch:** `release-candidate/steamcontroller`  
 **Scope:** validation still needed for the code currently in this branch.
 
-This backlog is intentionally separate from feature-branch proposals. The current RC implementation includes input mapping, normal low/high SDL rumble and discrete trackpad events. The experimental GameInput L2/R2 trigger-rumble substitution was removed and is not an RC release item.
+This backlog tracks validation of the implemented RC input mapper, general low/high rumble, discrete trackpad effects and shared GameInput integration.
 
 ## 1. Physical input acceptance
 
@@ -49,13 +49,13 @@ A successful `SDL_hid_write` result is not physical actuator evidence. Use repor
 
 ## 4. Shared GameInput wrapper regression
 
-- [ ] Verify `DeviceInfo.rumble_motors` is `0x3` when native PlayStation trigger hooks are absent.
-- [ ] Verify `0xF` is advertised when native PlayStation trigger hooks are active.
-- [ ] Verify Steam Controller settings do not advertise L2/R2 trigger channels.
+- [ ] Verify `DeviceInfo.rumble_motors` is `0x3` when native PlayStation extended-effect hooks are absent.
+- [ ] Verify `0xF` is advertised when native PlayStation extended-effect hooks are active.
+- [ ] Verify Steam Controller settings do not change the common GameInput capability mask.
 - [ ] Verify Auto mode selects one physical rumble target and does not double-send.
 - [ ] Verify departed motor targets are stopped before replacement targets are used.
 - [ ] Verify feedback-strength mute invalidates queued rumble and preserves native PlayStation stop behavior.
-- [ ] Verify native PlayStation trigger/PadHaptics behavior remains independent of the Steam SDL path.
+- [ ] Verify native PlayStation haptics behavior remains independent of the Steam SDL path.
 
 ## 5. Software and release verification
 
