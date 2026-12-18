@@ -15,7 +15,7 @@ The **Windows release build** workflow:
 
 A successful workflow run is not a published GitHub Release. To retrieve the build, open the successful run and download its artifact from the **Artifacts** section.
 
-The first verified Windows release build and Windows checks both passed on 2026-12-18: [Windows release build run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018767) · [Windows checks run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018795). For the current `main` source snapshot (`34b8252c`), [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081) and [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041) both passed. The RC3 Windows release-build attempt for the parent commit was cancelled; no Windows release artifact for the current `main` SHA is documented yet.
+The first verified Windows release build and Windows checks both passed on 2026-12-18: [Windows release build run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018767) · [Windows checks run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018795). For the Steam Controller source snapshot now on `main` (`34b8252c`), [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081) and [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041) both passed. The RC3 Windows release-build attempt for the parent commit was cancelled; no Windows release artifact for the current `main` SHA is documented yet.
 
 ## Build locally on Windows
 

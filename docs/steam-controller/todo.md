@@ -35,11 +35,12 @@ Firmware, exact tested artifact name/run, exact VODKA source commit and SDL3.dll
 
 ## 2. Source and automated verification
 
-- [ ] Run .\scripts\check.ps1 from a clean checkout of this exact RC branch.
-- [ ] Confirm the Windows checks workflow passes for the final source commit; retain the run URL.
-- [ ] Review the focused Steam mapper and SDL transport tests in the check output and confirm they actually execute (mapper gates/math, timestamp handling, haptic event/report encoding, HID write result handling and sensor/touchpad recovery helpers).
-- [ ] Review shared GameInput tests for feedback mute generations, rumble routing and target handoff.
-- [ ] Confirm there are no new compiler warnings/errors or unintended changes outside this RC branch.
+- [x] Windows checks passed for the exact Steam Controller source snapshot now on `main` (`34b8252c`): [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081). This run executes `scripts/check.ps1`, packaging checks, the HLE input-mapper test suite and launcher checks.
+- [x] Linux checks passed for the same source commit: [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041). Both `launcher` and `native-launcher` jobs passed, including Linux profile tests after explicit HOME/XDG path isolation.
+- [x] The two profile tests that initially failed under GitHub Linux HOME/XDG defaults were isolated to temporary data/cache directories in `launcher/src-tauri/src/profiles.rs`.
+- [ ] Produce and retain a Windows release artifact from the current `main` branch. The RC3 Windows release-build attempt for its parent commit was cancelled; the earlier successful release build predates the final RC3 source snapshot.
+- [ ] Review focused edge-case tests for mapper gates/math, timestamp handling, haptic event/report encoding, HID write failures and sensor/touchpad recovery helpers.
+- [ ] Confirm there are no new compiler warnings/errors or unintended changes outside the intended Steam Controller scope.
 
 A successful earlier Windows release build is documented in docs/development/windows-release.md, but it predates the final RC3 source snapshot. The final Windows Checks and Linux Checks both passed for the exact current `main` SHA; neither result is a Windows release artifact. Record the final artifact's exact provenance before publishing.
 

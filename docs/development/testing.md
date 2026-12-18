@@ -16,7 +16,7 @@ From the repository root in PowerShell, choose the checks that exercise the affe
 
 ## Current Steam Controller candidate evidence (2026-12-18)
 
-The current `main` head is `34b8252c705b26e0b21729a256ef395bbb6750a3`, identical to the validated RC3 source commit. The following workflows completed successfully for that exact SHA before the branch ref was moved to `main`:
+The Steam Controller source snapshot on `main` is `34b8252c705b26e0b21729a256ef395bbb6750a3` (the parent of the documentation-only update commit). The following workflows completed successfully for that exact source SHA before the branch ref was moved to `main`:
 
 - [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081) — passed, including packaging checks, the HLE input-mapper tests and `scripts/check.ps1`.
 - [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041) — passed; both launcher and native-launcher jobs completed successfully. The profile tests explicitly use temporary data/cache directories so ambient Linux HOME/XDG paths cannot contaminate the fixtures.
