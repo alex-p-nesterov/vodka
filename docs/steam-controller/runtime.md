@@ -36,8 +36,7 @@ coverage are updated together.
 | Digital trigger clicks | Not exposed separately; analog trigger axes are forwarded unchanged |
 | Gyro and accelerometer | SDL sensor API and timestamped sensor events |
 | General rumble `0x80` | `SDL_RumbleGamepad` |
-| Trackpad effects `0x82` | Separate raw HIDAPI output handle |
-| Trigger-to-grip tone `0x83` | Separate raw HIDAPI output handle |
+| Trackpad effects (`0x82` default; `0x81`, `0x83`–`0x85` alternate reports) | Separate raw HIDAPI output handle |
 
 MISC3–MISC6 are used for the four stick/grip capacitive contacts. The
 Steam Controller mapper does not reinterpret MISC3/MISC4 as digital trigger
@@ -45,21 +44,18 @@ clicks. The regular physical trackpad-click button is handled independently.
 
 ## Output transport
 
-Trackpad and trigger haptics use a separate output-only HIDAPI handle opened
-from the SDL joystick path:
+Trackpad haptics use a separate output-only HIDAPI handle opened from the
+SDL joystick path:
 
 - Trackpad report `0x82` is encoded by VODKA and written through
   `SDL_hid_write`.
-- Trigger tone report `0x83` is also written through HIDAPI, but uses its
-  own grip-side values 3 (left) and 4 (right). It does not share the trackpad
-  selector table.
 - General low/high rumble continues through `SDL_RumbleGamepad`.
 - The optional HIDAPI handle is output-only. VODKA does not read report
   `0x44` from it, avoiding competition with SDL's input reader.
 
-A failed trackpad or trigger write is retried on a later eligible event or
-renewal. Failure to open or write the optional output handle must not disable
-ordinary controller input.
+A failed trackpad write is retried on a later eligible event. Failure to
+open or write the optional output handle must not disable ordinary controller
+input.
 
 There is no PCM streaming path (`0x86`/`0x88`) in the Steam Controller 1.0
 implementation. Do not treat old PCM references as supported functionality.
@@ -67,10 +63,9 @@ implementation. Do not treat old PCM references as supported functionality.
 ## Launcher and runtime integrity
 
 The launcher exposes controller features under **Settings → Controller →
-Steam Controller (2026)**. The Steam Controller mapper, trackpad haptics and
-trigger haptics are independent switches. They default off for new/missing
-settings. Grip Rumble defaults on but is effective only when the mapper is
-enabled.
+Steam Controller (2026)**. The Steam Controller mapper and trackpad haptics are
+independent switches. They default off for new/missing settings. Grip Rumble
+defaults on but is effective only when the mapper is enabled.
 
 The launcher does not provide an SDL version selector. The managed runtime
 remains the pinned 3.4.20 package. `LARP_SDL_PATH` can select a different
@@ -87,7 +82,7 @@ custom DLL without updating its provenance and hash.
 3. Update the version gate and review all SDL ABI bindings against the
    selected release.
 4. Test gamepad enumeration, touchpads, MISC3–MISC6 contacts, gyro and rumble.
-5. Test trackpad and trigger raw-HID output separately on USB and Puck/Nereid.
+5. Test trackpad raw-HID output on USB and Puck/Nereid.
 6. Run the full Windows CI workflow and the Steam Controller hardware
    regression matrix.
 
