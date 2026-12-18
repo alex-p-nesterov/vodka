@@ -1,4 +1,4 @@
-# Steam Controller (Triton): haptics and output — RC
+	# Steam Controller (Triton): haptics and output — RC
 
 **Branch:** `release-candidate/steamcontroller`  
 **Status:** implementation reference for the output paths included in this branch.
