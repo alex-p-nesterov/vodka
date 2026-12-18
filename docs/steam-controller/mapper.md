@@ -45,7 +45,6 @@ The relevant switches are independent:
 |---|---|---:|
 | **Steam Controller 2026** | Enables the Triton input mapper | Off |
 | **Steam Controller Trackpad Haptics** | Enables discrete trackpad click/tick feedback | Off |
-| **Steam Controller Trigger Haptics** | Routes L2/R2 values to grip-side haptic tones | Off |
 
 **Trackpad Haptic Intensity** uses +50% as the neutral point (no gain change).
 The selectable range remains -10% to +100% in 10% steps. The left pad emits
@@ -65,8 +64,8 @@ already set to `true` remains enabled until the user turns it off.
 
 The Controller settings page exposes **Grip Rumble** and **Grip Rumble
 Intensity**. They gate and scale the ordinary SDL low/high rumble path for
-the Steam Controller; they are separate from trackpad haptics and
-trigger-to-grip tone emulation. The defaults are enabled and 100% scaling.
+the Steam Controller; they are separate from trackpad haptics. The defaults
+are enabled and 100% scaling.
 The physical actuator mapping of the low/high channels is not yet confirmed.
 
 **Accelerometer Shake Action** is configurable in the launcher and defaults
