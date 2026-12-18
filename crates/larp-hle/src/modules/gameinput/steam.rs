@@ -532,29 +532,26 @@ impl Processor {
         self.tick <= self.shake_until_tick
     }
 
+    /// Explicitly forget the current sensor clock after SDL restarts the
+    /// sensor stream. The next sample establishes a fresh baseline.
+    pub fn reset_gyro_timestamp(&mut self) {
+        self.last_gyro_sample_ns = None;
+    }
+
     fn gyro_delta(&mut self, input: Input, active: bool, settings: Settings) -> [f32; 2] {
         if !active {
-            self.last_gyro_sample_ns = None;
+            self.reset_gyro_timestamp();
             return [0.0; 2];
         }
-        if !input.gyro_valid || input.gyro_timestamp_ns == 0
+        if !input.gyro_valid
             || input.gyro.iter().any(|v| !v.is_finite())
         {
             // No new sensor event is not the same as a new (zero) sample.
             return [0.0; 2];
         }
-        let Some(last) = self.last_gyro_sample_ns else {
-            self.last_gyro_sample_ns = Some(input.gyro_timestamp_ns);
+        let Some(dt) = gyro_sample_interval(&mut self.last_gyro_sample_ns, input.gyro_timestamp_ns) else {
             return [0.0; 2];
         };
-        if input.gyro_timestamp_ns <= last {
-            return [0.0; 2];
-        }
-        let dt = Duration::from_nanos(input.gyro_timestamp_ns - last);
-        self.last_gyro_sample_ns = Some(input.gyro_timestamp_ns);
-        if dt < GYRO_MIN_SAMPLE || dt > GYRO_MAX_GAP {
-            return [0.0; 2];
-        }
 
         // Sensor axes: SDL Triton maps yaw to Y and pitch to X. Convert the
         // integrated angle to the same relative-count units as the right pad.
@@ -582,6 +579,21 @@ impl Processor {
             whole.clamp(i32::MIN as f32, i32::MAX as f32) as i32
         })
     }
+}
+
+/// Returns a usable interval between sensor samples. If the device or
+/// SDL restarts its sensor clock, move the baseline to the regressed timestamp
+/// immediately so subsequent samples can resume instead of being ignored forever.
+fn gyro_sample_interval(last: &mut Option<u64>, timestamp_ns: u64) -> Option<Duration> {
+    if timestamp_ns == 0 {
+        return None;
+    }
+    let previous = last.replace(timestamp_ns)?;
+    if timestamp_ns <= previous {
+        return None;
+    }
+    let interval = Duration::from_nanos(timestamp_ns - previous);
+    (interval >= GYRO_MIN_SAMPLE && interval <= GYRO_MAX_GAP).then_some(interval)
 }
 
 fn length_sq(v: [f32; 2]) -> f32 {
@@ -962,6 +974,30 @@ mod tests {
         s.haptics_enabled = false;
         let still_disabled = processor.update(input_at(0.0, true), PadState::default(), s);
         assert_eq!(still_disabled.haptics, Haptics::default());
+    }
+
+    #[test]
+    fn gyro_timestamp_regression_rebases_and_stream_resumes() {
+        let mut last = None;
+        assert_eq!(gyro_sample_interval(&mut last, 50_000_000), None);
+        assert_eq!(gyro_sample_interval(&mut last, 60_000_000), Some(Duration::from_millis(10)));
+
+        // A sensor clock reset must establish a new baseline, not pin the
+        // processor forever to the larger pre-reset timestamp.
+        assert_eq!(gyro_sample_interval(&mut last, 2_000_000), None);
+        assert_eq!(last, Some(2_000_000));
+        assert_eq!(gyro_sample_interval(&mut last, 12_000_000), Some(Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn duplicate_or_zero_gyro_timestamps_never_produce_a_delta() {
+        let mut last = None;
+        assert_eq!(gyro_sample_interval(&mut last, 10_000_000), None);
+        assert_eq!(gyro_sample_interval(&mut last, 10_000_000), None);
+        assert_eq!(last, Some(10_000_000));
+        assert_eq!(gyro_sample_interval(&mut last, 0), None);
+        assert_eq!(last, Some(10_000_000));
+        assert_eq!(gyro_sample_interval(&mut last, 20_000_000), Some(Duration::from_millis(10)));
     }
 
     #[test]
