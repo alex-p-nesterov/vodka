@@ -1,96 +1,57 @@
-# Steam Controller (2026 / Triton) — 1.0
+# Steam Controller (2026 / Triton) — RC implementation reference
 
-**Documentation snapshot:** 2026-12-17  
-**Release baseline:** `Steam Controller 1.0`  
-**Branch reviewed:** `release-candidate/steamcontroller-3`
+**Branch:** `release-candidate/steamcontroller`  
+**Scope:** the Steam Controller input mapper and the output paths that are present in this RC branch.
 
-This folder documents the Steam Controller 1.0 feature set in VODKA. Version
-1.0 describes the implemented software scope and its supported runtime
-envelope. It does **not** claim that every haptic output has been physically
-validated on every supported transport.
+This documentation is tied to the code in this branch, not to experimental work in other branches. In particular, **RC does not implement GameInput L2/R2 trigger-rumble emulation to grip motors or trackpads**. The old `LARP_STEAM_TRIGGER_HAPTICS` setting and its GameInput/SDL consumer were removed. The ordinary low/high rumble path and discrete trackpad haptics remain.
+
+The supported software envelope is Windows x64, the Triton USB controller / supported receiver IDs below, and exactly SDL 3.4.20. A software encoder test or a successful host-side HID write is not evidence that a physical actuator responded.
 
 ## Documentation map
 
-1. [Mapper and input behavior](mapper.md) — setup, supported transports,
-   launcher settings, touchpads, gyro, paddles and troubleshooting.
-2. [Haptics and output transport](haptics.md) — rumble, trackpad effects,
-   output ownership and evidence boundaries.
-3. [SDL runtime compatibility](runtime.md) — exact SDL 3.4.20 requirement,
-   input mapping and raw-HID output transport.
-4. [Runtime architecture](shared-haptics-architecture.md) — Steam-specific
-   data paths, thread ownership and invariants.
-5. [Remaining work](todo.md) — 1.0 hardware acceptance evidence and optional
-   post-1.0 extensions.
+1. [Mapper and input behavior](mapper.md) — device identification, settings, input sampling, touchpads, gyro, accelerometer and paddles.
+2. [Haptics and output transport](haptics.md) — what RC sends, report layouts, scaling, and explicit exclusions.
+3. [Device and protocol specification](protocol.md) — hardware IDs, exposed signals, SDL/HIDAPI calls and the subset of Triton reports used here.
+4. [Code walkthrough](implementation.md) — detailed source ownership, call flow, state transitions and common GameInput integration.
+5. [SDL runtime compatibility](runtime.md) — runtime loading, ABI/API inventory, sensor-event handling and thread constraints.
+6. [Shared controller wrapper](shared-haptics-architecture.md) — how host pads, native PlayStation pads and rumble requests are joined and routed.
+7. [Remaining validation](todo.md) — outstanding software/hardware evidence and optional follow-up work.
 
-## 1.0 compatibility envelope
+## What is implemented
 
-The mapper runs inside VODKA's existing SDL3 gamepad polling service. It does
-not use Steamworks or Steam Input as a runtime dependency and does not create
-a second gamepad-input backend.
-
-The supported configuration is Windows x64, USB or the supported Puck/Nereid
-receiver IDs, and **exactly SDL 3.4.20**.
-
-| VID | PID | Connection |
+| Area | RC implementation | Boundary |
 |---|---|---|
-| `0x28DE` | `0x1302` | USB controller |
+| Device discovery | VID/PID match for `28DE:1302`, `28DE:1304`, `28DE:1305` | Native Bluetooth PID `28DE:1303` is excluded |
+| Input | SDL buttons, six axes, two touchpads, capacitive contacts, gyro, accelerometer and four paddles | Requires exact SDL 3.4.20 |
+| Left touchpad | Click-gated 8-way D-pad or analog-stick emulation (hybrid/absolute) | Pad movement itself does not emit haptics |
+| Right touchpad | Relative camera input accumulated by VODKA | Does not move the OS cursor |
+| Motion | Gyro camera gates; optional accelerometer shake action | Sensor availability is device/runtime dependent |
+| General rumble | GameInput low/high → common rumble path → SDL `SDL_RumbleGamepad`; Steam-specific scale and enable gate | Physical actuator mapping of low/high is not confirmed |
+| Trackpad haptics | Discrete left click/release and sparse right movement tick events via Triton HIDAPI reports | Opt-in; physical output not accepted on all transports |
+| Trigger rumble | Not present in this branch | No L2/R2→grip or L2/R2→trackpad emulation |
+| Native PlayStation effects | Kept in their own HID/PadHaptics implementation | Not merged with the Steam transport |
+
+## Device and runtime support
+
+| VID | PID | Device / transport |
+|---|---|---|
+| `0x28DE` | `0x1302` | Steam Controller over USB |
 | `0x28DE` | `0x1304` | Proteus Puck receiver |
 | `0x28DE` | `0x1305` | Nereid receiver |
 
-Native Steam Controller Bluetooth PID `0x1303` is not enabled. Linux support
-is not claimed. This does not disable ordinary Bluetooth XInput-compatible
-controllers.
+Bluetooth PID `0x1303` is not matched. Linux support is not claimed. SDL is loaded from `LARP_SDL_PATH` (a directory containing `SDL3.dll`) or beside the executable and is rejected unless `SDL_GetVersion` reports exactly 3.4.20. See [runtime.md](runtime.md).
 
-The SDL loader rejects any reported version other than 3.4.20 before starting
-the gamepad service. The managed package and SHA-256 pin are unchanged. See
-[runtime compatibility](runtime.md).
+## Output model at a glance
 
-## 1.0 feature status
+There are two Steam output paths and they are independent:
 
-| Area | Software implementation | Physical evidence |
-|---|---|---|
-| Input mapping | Touchpads, left-pad D-pad/analog modes, right-pad camera, gyro gates, sticks, four paddles and shake action | USB/Puck input operation was reported in earlier project testing; this documentation pass did not repeat it |
-| General rumble `0x80` | SDL low/high rumble path with Steam-specific scaling | Physical actuator mapping not recorded |
-| Trackpad effects `0x82` | Semantic click/tick events, typed report encoding and HIDAPI output | Not physically validated on USB/Puck/Nereid |
-| SDL runtime | Exact 3.4.20 gate; MISC3–MISC6 contacts; raw HIDAPI output for short haptic reports | Requires the pinned 3.4.20 runtime |
+- **General rumble:** the title's GameInput low/high motor values flow through the common VODKA rumble worker to the SDL source. For a Steam pad, the mapper gates and scales the values before `SDL_RumbleGamepad`.
+- **Trackpad effects:** the mapper emits finite semantic events (left physical click/release, right-pad movement tick). The SDL polling thread encodes one of the supported short Triton report families and writes it through a separate HIDAPI output handle.
 
-A passing unit test or successful SDL/HID write is not proof that a physical
-actuator responded. Input and output evidence must be recorded separately.
-See the [remaining work](todo.md) for the outstanding 1.0 acceptance record.
+The Steam code does not advertise or consume GameInput's independent L2/R2 rumble channels. RC does not implement adaptive-trigger resistance, controller-specific trigger programs, continuous PCM streaming (`0x86`/`0x88`) or any trigger-rumble substitution path.
 
-## 1.0 runtime model
+## Verification boundary
 
-- The SDL polling thread owns SDL initialization, enumeration, sampling,
-  SDL rumble calls and Triton HIDAPI output handles.
-- The Steam mapper translates SDL samples into VODKA's existing virtual pad
-  state, camera deltas and typed haptic events.
-- Input continues through VODKA's existing GameInput/pad path. Relative camera
-  movement is accumulated by VODKA, not sent as OS cursor motion.
-- General rumble and discrete trackpad effects are separate output paths
-  with distinct report semantics.
+Unit tests in the source cover mapper math, event selection, gain conversion, report layouts and transport helper behavior. This documentation update does not claim that the full suite was run or that USB/Puck/Nereid output was physically validated. Record the exact device, transport, firmware, SDL DLL/hash, report bytes and actuator observation before describing haptic hardware support as verified.
 
-## Launcher settings
-
-All Steam Controller mapper and haptic features are opt-in, except that
-**Grip Rumble** defaults to enabled when the mapper is enabled. Each route
-has an independent switch.
-
-| Setting | Purpose | Default |
-|---|---|---:|
-| Steam Controller 2026 | Enables the Triton mapper | Off |
-| Steam Controller Trackpad Haptics | Discrete trackpad click/tick feedback | Off |
-| Grip Rumble | Normal SDL low/high rumble path | On (effective only with mapper enabled) |
-| Grip Rumble Intensity | Scales low/high rumble channels | 100% |
-| Trackpad Haptic Intensity | Scales click/tick effects; +50% is neutral | +50% |
-| Accelerometer Shake Action | Maps a deliberate shake to an action or temporary gyro gate | Off |
-
-The Trackpad Haptic Intensity range is -10% to +100% in 10% steps. Detailed
-settings and mapping behavior are documented in [mapper.md](mapper.md) and
-[haptics.md](haptics.md).
-
-## 1.0 exclusions
-
-Bluetooth PID `0x1303`, Linux, SDL versions other than 3.4.20, adaptive
-trigger resistance and PCM streaming are outside the 1.0 feature set.
-Optional enhancements are tracked in [todo.md](todo.md), not represented as
-current support.
+For the report field reference and code-level call sequence, start with [protocol.md](protocol.md) and [implementation.md](implementation.md).
