@@ -3,7 +3,7 @@
 **Branch:** `release-candidate/steamcontroller`  
 **Scope:** the Steam Controller input mapper and the output paths that are present in this RC branch.
 
-This documentation is tied to the code in this branch, not to experimental work in other branches. In particular, **RC does not implement GameInput L2/R2 trigger-rumble emulation to grip motors or trackpads**. The old `LARP_STEAM_TRIGGER_HAPTICS` setting and its GameInput/SDL consumer were removed. The ordinary low/high rumble path and discrete trackpad haptics remain.
+This documentation describes the Steam Controller input mapper and the output paths implemented in this release-candidate branch. It covers the supported SDL runtime, controller input mapping, general rumble and discrete trackpad haptics.
 
 The supported software envelope is Windows x64, the Triton USB controller / supported receiver IDs below, and exactly SDL 3.4.20. A software encoder test or a successful host-side HID write is not evidence that a physical actuator responded.
 
@@ -27,9 +27,7 @@ The supported software envelope is Windows x64, the Triton USB controller / supp
 | Right touchpad | Relative camera input accumulated by VODKA | Does not move the OS cursor |
 | Motion | Gyro camera gates; optional accelerometer shake action | Sensor availability is device/runtime dependent |
 | General rumble | GameInput low/high → common rumble path → SDL `SDL_RumbleGamepad`; Steam-specific scale and enable gate | Physical actuator mapping of low/high is not confirmed |
-| Trackpad haptics | Discrete left click/release and sparse right movement tick events via Triton HIDAPI reports | Opt-in; physical output not accepted on all transports |
-| Trigger rumble | Not present in this branch | No L2/R2→grip or L2/R2→trackpad emulation |
-| Native PlayStation effects | Kept in their own HID/PadHaptics implementation | Not merged with the Steam transport |
+| Trackpad haptics | Discrete left click/release and sparse right movement tick events via Triton HIDAPI reports | Opt-in; physical output not accepted on all transports || Native PlayStation effects | Kept in their own HID/PadHaptics implementation | Not merged with the Steam transport |
 
 ## Device and runtime support
 
@@ -48,7 +46,7 @@ There are two Steam output paths and they are independent:
 - **General rumble:** the title's GameInput low/high motor values flow through the common VODKA rumble worker to the SDL source. For a Steam pad, the mapper gates and scales the values before `SDL_RumbleGamepad`.
 - **Trackpad effects:** the mapper emits finite semantic events (left physical click/release, right-pad movement tick). The SDL polling thread encodes one of the supported short Triton report families and writes it through a separate HIDAPI output handle.
 
-The Steam code does not advertise or consume GameInput's independent L2/R2 rumble channels. RC does not implement adaptive-trigger resistance, controller-specific trigger programs, continuous PCM streaming (`0x86`/`0x88`) or any trigger-rumble substitution path.
+Steam Controller output consists of two independent paths: general low/high rumble through SDL and discrete trackpad effects through the controller's HID output interface. Both paths are described in the following reference pages.
 
 ## Verification boundary
 
