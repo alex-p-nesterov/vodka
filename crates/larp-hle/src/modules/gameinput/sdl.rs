@@ -1168,11 +1168,80 @@ impl Thread<'_> {
             let mut down = raw.down();
             if let Some(steam) = &mut pad.steam {
                 let sample = sensor_samples.iter().flatten().find(|sample| sample.which == pad.id);
-                let gyro = if steam.gyro_enabled { sample.and_then(|sample| sample.gyro) } else { None };
+                let mut gyro = sample.and_then(|sample| sample.gyro);
+                let now = Instant::now();
+
+                if let Some((_, timestamp)) = gyro {
+                    if steam.gyro_watchdog.note_sample(timestamp, now) {
+                        tracing::info!(slot, "Steam Controller gyro sensor events resumed");
+                    }
+                }
+
+                // Sensor events can stop while SDL still reports the gamepad
+                // connected. Re-arm only the gyro sensor; the gamepad handle,
+                // touchpad state and general input path remain untouched.
+                if steam.gyro_requested && steam.gyro_watchdog.should_retry(steam.gyro_enabled, now) {
+                    if steam.gyro_enabled {
+                        // SAFETY: this is the open SDL gamepad on its owning thread.
+                        unsafe { (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, false) };
+                    }
+                    // SAFETY: this is the open SDL gamepad on its owning thread.
+                    let has_gyro = unsafe { (self.api.gamepad_has_sensor)(pad.gamepad, SDL_SENSOR_GYRO) };
+                    let reenabled = has_gyro && unsafe {
+                        (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, true)
+                    };
+                    steam.gyro_enabled = reenabled;
+                    let attempt = steam.gyro_watchdog.retry_attempted(now);
+                    steam.processor.reset_gyro_timestamp();
+                    // Do not process the pre-restart event as the first sample
+                    // of the new sensor stream.
+                    gyro = None;
+                    if reenabled {
+                        tracing::warn!(
+                            slot,
+                            attempt,
+                            "Steam Controller gyro stream stalled; sensor was re-enabled"
+                        );
+                    } else {
+                        tracing::warn!(
+                            slot,
+                            attempt,
+                            error = %self.api.error(),
+                            "Steam Controller gyro sensor recovery failed; will retry"
+                        );
+                    }
+                }
+
+                if !steam.gyro_enabled {
+                    gyro = None;
+                }
                 let accelerometer = if steam.accelerometer_enabled {
                     sample.and_then(|sample| sample.accelerometer)
                 } else { None };
-                let input = self.api.steam_input(pad.gamepad, gyro, accelerometer);
+
+                let left_sample = self.api.touchpad(pad.gamepad, 0);
+                let left_update = pad.touchpads[0].update(left_sample, now);
+                if let Some(error) = left_update.error.as_deref() {
+                    tracing::warn!(slot, side = "left", %error, "Steam Controller touchpad read failed; holding the last contact briefly");
+                } else if left_update.recovered {
+                    tracing::info!(slot, side = "left", "Steam Controller touchpad reads resumed");
+                }
+
+                let right_sample = self.api.touchpad(pad.gamepad, 1);
+                let right_update = pad.touchpads[1].update(right_sample, now);
+                if let Some(error) = right_update.error.as_deref() {
+                    tracing::warn!(slot, side = "right", %error, "Steam Controller touchpad read failed; holding the last contact briefly");
+                } else if right_update.recovered {
+                    tracing::info!(slot, side = "right", "Steam Controller touchpad reads resumed");
+                }
+
+                let input = self.api.steam_input(
+                    pad.gamepad,
+                    left_update.touch,
+                    right_update.touch,
+                    gyro,
+                    accelerometer,
+                );
                 let output = steam.processor.update(input, state, steam.settings);
                 state = output.pad;
                 down = state_down(state);
