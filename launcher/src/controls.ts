@@ -173,8 +173,8 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'steamTriggerHaptics',
-    label: 'Steam Controller Trigger Haptics',
-    description: 'Map the game’s separate left/right trigger-rumble channels to the matching grip haptic actuators. Experimental; this is not adaptive-trigger resistance.',
+    label: 'Steam Controller Trigger-to-Grip Rumble',
+    description: 'Convert the game's separate left/right trigger-rumble channels into grip vibration. This is rumble emulation, not adaptive-trigger resistance.',
     control: 'toggle',
   },
   {
