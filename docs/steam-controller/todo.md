@@ -1,141 +1,95 @@
-# Steam Controller 1.0 — remaining work
+# Steam Controller — RC validation and follow-up work
 
-**Baseline:** `Steam Controller 1.0`  
-**Reviewed branch:** `release-candidate/steamcontroller-3`  
-**Review date:** 2026-12-17
+**Branch:** `release-candidate/steamcontroller`  
+**Scope:** validation still needed for the code currently in this branch.
 
-The 1.0 software feature set is defined by [README.md](README.md). This
-backlog does not mean the existing mapper is incomplete: it separates missing
-1.0 acceptance evidence from optional post-1.0 extensions.
+This backlog is intentionally separate from feature-branch proposals. The current RC implementation includes input mapping, normal low/high SDL rumble and discrete trackpad events. The experimental GameInput L2/R2 trigger-rumble substitution was removed and is not an RC release item.
 
-## 1.0 acceptance evidence still to collect
+## 1. Physical input acceptance
 
-These are validation tasks, not new feature requirements. No physical
-Steam-controller output acceptance run is recorded in this documentation
-snapshot.
+For each supported transport, record a separate pass/fail result:
 
-### A. Verify device input on each supported transport
+- [ ] USB controller — VID/PID `28DE:1302`.
+- [ ] Proteus Puck — VID/PID `28DE:1304`.
+- [ ] Nereid receiver — VID/PID `28DE:1305`.
+- [ ] Verify left/right touchpad coordinates and physical left-pad click.
+- [ ] Verify six axes, including analog LT/RT forwarding.
+- [ ] Verify left/right stick capacitive contact and left/right grip contact.
+- [ ] Verify all four rear paddles.
+- [ ] Verify gyro activation gates, inversion, sample gap handling and camera output.
+- [ ] Verify accelerometer shake actions when the sensor is available.
+- [ ] Verify disconnect/reconnect clears per-device state and handles.
 
-- [ ] USB controller: VID/PID `28DE:1302`.
-- [ ] Proteus Puck: VID/PID `28DE:1304`.
-- [ ] Nereid receiver: VID/PID `28DE:1305`.
-- [ ] Check both touchpads, physical clicks, sticks, analog triggers, all four
-      paddles, MISC3–MISC6 contacts, gyro and accelerometer.
-- [ ] Check reconnect/removal and confirm per-device mapper state is cleared.
+Record device firmware, Windows version, SDL 3.4.20 DLL SHA-256, VODKA commit, transport and logs.
 
-**Needed:** each physical transport, firmware version, Windows x64 host,
-the pinned SDL 3.4.20 runtime and its SHA-256, a clean VODKA profile, and
-logs identifying the actual VID/PID. Record pass/fail separately for each
-transport; one transport does not validate another.
+## 2. General rumble acceptance
 
-### B. Verify trackpad effects (`0x82`)
+- [ ] Send low-only, high-only, low+high and stop through GameInput.
+- [ ] Confirm the Steam Grip Rumble gate zeros both lanes.
+- [ ] Verify intensity values at 0%, 50%, 100% and 200%.
+- [ ] Verify held-request refresh, stop latency and reconnect behavior.
+- [ ] Identify which physical actuator(s) respond to the low and high SDL lanes.
+- [ ] Confirm no output continues after target selection changes.
 
-- [ ] Confirm the output-capable HID collection and raw HIDAPI handle open.
-- [ ] Verify left and right click/tick output independently.
-- [ ] Verify the zero-based trackpad selector, command, gain clamp and stop
-      behavior.
-- [ ] Exercise quick click/release, repeated movement, cooldown and stationary
-      touch.
-- [ ] Confirm output failure does not interrupt input and that a later write
-      can recover.
+Do not assume the names low/high mean left/right grips. Record the observed physical mapping separately for USB, Puck and Nereid.
 
-**Needed:** USB, Puck and Nereid devices in turn; an isolated left/right
-stimulus; host logs/report bytes; and direct observation of the physical
-surface response. A successful HID write is not actuator evidence.
+## 3. Discrete trackpad-output acceptance
 
-### C. Verify general rumble (`0x80`)
+- [ ] Confirm the optional SDL HIDAPI exports are present and an output handle opens for the exact SDL joystick path.
+- [ ] Verify left physical click and release output independently.
+- [ ] Verify right-pad movement ticks, initial-contact silence and stationary-touch silence.
+- [ ] Exercise the 0.006 normalized movement threshold and 16-update cooldown.
+- [ ] Verify the default `0x82` report bytes and selector values left=0/right=1.
+- [ ] If alternate encoders are retained in a test configuration, validate `0x81`, trackpad `0x83`, `0x84` and `0x85` independently with their own side tables.
+- [ ] Verify intensity adjustment, gain clamp, write failure, retry and recovery.
+- [ ] Confirm failure to open/write the optional output handle does not stop ordinary input or general rumble.
+- [ ] Confirm disconnect closes the optional handle.
 
-- [ ] Send low-only, high-only, low+high and stop through SDL.
-- [ ] Identify which physical actuators respond to each SDL lane.
-- [ ] Verify the Grip Rumble Intensity scale, stop latency and reconnect.
-- [ ] Check coexistence with trackpad effects.
+A successful `SDL_hid_write` result is not physical actuator evidence. Use report capture and direct observation of the controller response.
 
-**Needed:** each supported transport and a repeatable test stimulus that can
-drive the low and high channels independently. Record the physical actuator
-mapping rather than assuming that the two channels correspond to left/right
-grips.
+## 4. Shared GameInput wrapper regression
 
-### D. Release verification
+- [ ] Verify `DeviceInfo.rumble_motors` is `0x3` when native PlayStation trigger hooks are absent.
+- [ ] Verify `0xF` is advertised when native PlayStation trigger hooks are active.
+- [ ] Verify Steam Controller settings do not advertise L2/R2 trigger channels.
+- [ ] Verify Auto mode selects one physical rumble target and does not double-send.
+- [ ] Verify departed motor targets are stopped before replacement targets are used.
+- [ ] Verify feedback-strength mute invalidates queued rumble and preserves native PlayStation stop behavior.
+- [ ] Verify native PlayStation trigger/PadHaptics behavior remains independent of the Steam SDL path.
 
-- [ ] Run the complete Windows CI workflow against the final 1.0 candidate.
-- [ ] Run focused Steam mapper, encoder and cadence tests.
-- [ ] Attach the exact commit, test commands/results, SDL version/hash,
-      controller firmware, VID/PID, transport, report bytes and physical
-      observations to the release record.
+## 5. Software and release verification
 
-**Needed:** an available Windows runner with the pinned toolchain and a
-hardware test record for each transport. Do not mark the release hardware
-validated from unit tests or CI alone.
+- [ ] Run focused Steam mapper tests (D-pad, analog, camera, gyro, shake, paddles).
+- [ ] Run report encoder/intensity and HID write helper tests.
+- [ ] Run common GameInput source selection, motor target handoff and mute tests.
+- [ ] Run the complete Windows CI workflow against the final RC commit.
+- [ ] Attach the exact commit, toolchain, test commands/results, SDL version/hash, firmware, VID/PID, transport, report bytes and physical observations to the release record.
 
-## Post-1.0 enhancements
+No claim that the full suite or physical hardware matrix passed is made by this documentation update.
 
-These are optional extensions. They are not required to describe the current
-implementation as Steam Controller 1.0.
+## 6. Optional follow-up work (not RC support)
 
-### 1. Bluetooth controller support (`28DE:1303`) — optional
+### Broader transport support
 
-Bluetooth is not part of 1.0.
+Bluetooth PID `28DE:1303` is not enabled. Adding it requires transport-specific input/output investigation, a separate HID report compatibility review, reconnect/sleep/wake tests and automated coverage. Linux requires a separate loader/packaging, HIDAPI permissions and device-path audit.
 
-Required work:
+### More robust output diagnostics
 
-1. Confirm how the controller enumerates on supported Windows versions and
-   whether SDL 3.4.20 exposes all required axes, buttons, touchpads and sensors.
-2. Determine whether the output report path and HIDAPI collection are
-   available over Bluetooth; do not assume USB report layouts are identical.
-3. Add transport-specific discovery and output handling only where required.
-4. Test reconnect, sleep/wake, simultaneous devices and haptic stop behavior.
-5. Add automated coverage and physical Bluetooth evidence before claiming
-   support.
+Current HID failures are intentionally rate-limited. Additional counters for open/write/retry/recovery, last error, device identity and per-report statistics may be added without logging every polling tick. Diagnostics must stay non-blocking and remain owned by the SDL thread.
 
-### 2. Linux support — optional
+### SDL runtime upgrades
 
-Linux is not part of 1.0.
+The supported version remains exactly 3.4.20. A runtime change requires ABI/function signature review, event layout assertions, updated package provenance and SHA-256 pin, full Windows CI and physical regression on all supported transports.
 
-Required work:
+### Further trackpad effects
 
-1. Audit SDL loading/packaging and the platform-specific device discovery path.
-2. Verify HIDAPI access, udev rules/permissions and output collection ownership.
-3. Verify touchpad, sensor, rumble and raw-HID output behavior on supported
-   distributions.
-4. Add Linux CI and hardware tests, including disconnect/reconnect and
-   permissions-denied behavior.
+Any new report family needs a defined user-visible behavior, exact report layout and side table, software tests and hardware acceptance. Do not equate an encoded report with a proven actuator effect.
 
-### 3. Per-device output diagnostics — optional
+## 7. Explicit RC non-goals
 
-Current failure reporting is intentionally small and rate-limited.
-
-If field debugging requires more detail:
-
-1. Add per-device send, retry and failure counters for `0x80` and the
-   selected trackpad report (`0x81`–`0x85`).
-2. Expose last error/status and device identity without logging every poll.
-3. Keep diagnostics non-blocking and owned by the SDL polling thread.
-4. Test counter reset and device replacement behavior.
-
-### 4. Broader SDL version support — optional
-
-The supported runtime remains exactly SDL 3.4.20. Supporting a newer release
-requires an explicit compatibility change:
-
-1. Audit the selected SDL release's ABI and all bound FFI structures/functions.
-2. Recheck gamepad sensor events, touchpad APIs, rumble and HIDAPI output.
-3. Update the managed package, provenance and SHA-256 pin together with the
-   version gate.
-4. Run the full Windows workflow and physical regression matrix before
-   widening the accepted version range.
-
-## Explicit non-goals
-
-- **Adaptive trigger resistance:** VODKA does not implement native Steam
-  adaptive-trigger resistance or change trigger travel, force or breakpoints.
-  Native resistance/weapon programs (`0x21`/`0x25`) are intentionally not
-  translated to vibration and are not a TODO.
-- **PCM streaming (`0x86`/`0x88`):** not implemented as part of this 1.0
-  scope. The 1.0 output paths are SDL rumble and the short HID haptic reports
-  documented in [haptics.md](haptics.md).
-- **Diagnostic report families:** alternate encoders `0x81`, `0x84` and
-  `0x85` are not launcher features. Do not promote them without a defined
-  user-facing effect and protocol validation.
-- **Cross-controller universal haptics router:** not required for Steam
-  Controller 1.0. Steam keeps its SDL/HIDAPI output ownership and
-  controller-specific encoders.
+- **Steam trigger-rumble emulation:** the L2/R2-to-grip and L2/R2-to-trackpad prototype was removed from RC. It is not an RC setting, supported output route or release requirement.
+- **Adaptive trigger resistance:** no trigger force, travel, breakpoint or resistance control is implemented.
+- **Native trigger resistance/weapon reports:** these are not translated into vibration.
+- **PCM streaming (`0x86`/`0x88`):** not implemented in RC.
+- **Universal cross-controller haptics router:** Steam SDL/HIDAPI output and native PlayStation HID/PadHaptics remain independent.
+- **Verified independent grip motors from SDL low/high:** not claimed until physical actuator mapping is recorded.
