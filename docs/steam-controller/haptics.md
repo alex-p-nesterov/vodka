@@ -16,7 +16,7 @@ application specification.
 |---|---|---|
 | General rumble (`0x80`) | SDL low/high rumble with Steam-specific scaling | Exact physical actuator mapping not recorded |
 | Trackpad effects (`0x82`) | Semantic click/tick events, typed report encoding, optional HIDAPI output and intensity | Not validated on USB/Puck/Nereid |
-| Trigger-to-grip tone (`0x83`) | GameInput L2/R2 plus supported native vibration state (`0x26`) translated to finite grip-side tones | Not validated on USB/Puck/Nereid |
+| L2/R2-to-grip tone (`0x83`) | Generic GameInput L2/R2 rumble channels translated to finite grip-side tones | Not validated on USB/Puck/Nereid |
 | Diagnostic report encoders (`0x81`, `0x84`, `0x85`) | Typed diagnostic encoders; not exposed as ordinary launcher effects | No physical acceptance claimed |
 
 The 1.0 software paths exist, but no physical output acceptance run is
@@ -94,48 +94,35 @@ The exact physical actuator routing of the low/high channels has not been
 confirmed on USB/Puck/Nereid hardware. Treat the channels as the general
 rumble path, not as verified independent left/right grip control.
 
-## Trigger-to-grip haptics
+## L2/R2-to-grip haptics
 
-The **Steam Controller Trigger Haptics** switch enables a Triton grip-tone
-route with two sources:
+The **Steam Controller Trigger Haptics** switch enables a controller-agnostic
+Triton grip-tone route. It consumes only GameInput's independent left/right
+trigger-rumble channels from
+`SetRumble(low, high, leftTrigger, rightTrigger)`.
 
-1. GameInput's independent left/right trigger-rumble channels from
-   `SetRumble(low, high, leftTrigger, rightTrigger)`.
-2. The currently available native PlayStation trigger state, when its source
-   hook is active.
+The data flow is intentionally simple:
 
-The current data flow is:
+- `gameinput.rs::set_rumble` stores the L2/R2 scalar values in shared Steam
+  state, regardless of which physical controller is connected.
+- `steam.rs::trigger_rumble_levels` returns the latest finite, clamped values
+  (or zero when feedback is muted).
+- `sdl.rs::Thread::trigger_haptics` sends the values as Triton `0x83` tone
+  reports on the SDL polling thread.
 
-- `gameinput.rs::set_rumble` stores L2/R2 values in Steam state regardless of
-  whether a PlayStation controller is connected. If the PlayStation route is
-  active, the same scalar values also update its trigger state.
-- `playstation.rs::capture` retains the latest native program per trigger.
-  `playstation::triggers()` resolves each side independently: a native
-  program takes precedence on that side; otherwise it uses the scalar
-  GameInput level.
-- `sdl.rs::Thread::trigger_haptics` reads the resolved trigger state and
-  sends Triton `0x83` tone reports on the SDL polling thread.
+No PlayStation trigger accessor, DualSense payload decoder, or controller-
+specific trigger mode is part of this path. Resistance, weapon, vibration
+frequency and per-zone semantics are not interpreted; the generic GameInput
+scalar values are used as-is.
 
-The translation is deliberately narrow:
-
-| Native trigger state | Steam result |
-|---|---|
-| No encoded program (mode `0x00`) | Use scalar GameInput L2/R2 fallback |
-| Release (`0x05`) | Stop renewing the grip tone |
-| Vibration (`0x26`) | Decode active-zone mask and packed amplitudes; use the strongest active-zone amplitude as tone gain |
-| Resistance/feedback (`0x21`) or weapon (`0x25`) | Do not translate to vibration; warn once and stop that side's tone |
-| Other/unrecognized mode | Use scalar fallback |
-
-For native vibration, the strongest active-zone amplitude is decoded from
-the ten-zone mask and packed 3-bit amplitudes, then normalized to 0..1. The
-source frequency byte is not used by the current Steam adapter. Triton receives
-a fixed 185 Hz carrier, 250 ms finite duration and the following side mapping:
+Triton receives a fixed 185 Hz carrier, 250 ms finite duration and the
+following side mapping:
 
 | Field | Value |
 |---|---|
 | Report ID | `0x83` |
 | Side | 3 left grip, 4 right grip |
-| Gain | Scalar level or decoded amplitude mapped to -23..0 dB |
+| Gain | Generic L2/R2 scalar level mapped to -23..0 dB |
 | Carrier | 185 Hz fixed |
 | Duration | 250 ms |
 
@@ -145,15 +132,11 @@ the finite firmware tone expires naturally (up to a 250 ms release tail).
 A failed write is retried on a later eligible renewal/update opportunity.
 Writes remain on the SDL owner thread.
 
-This is trigger-to-grip haptic emulation, not adaptive-trigger resistance and
-not a motor physically mounted inside either trigger. It does not reproduce
-trigger travel, breakpoints or resistance curves. A successful HID write only
-confirms host-side acceptance; the physical effect still requires hardware
-validation.
-
-The native PlayStation trigger state is an existing optional source consumed
-by this Steam adapter. Its implementation is not part of the Steam Controller
-backlog.
+This is generic L2/R2-to-grip haptic emulation, not adaptive-trigger
+resistance and not a motor physically mounted inside either trigger. It does
+not reproduce trigger travel, breakpoints or resistance curves. A successful
+HID write only confirms host-side acceptance; the physical effect still
+requires hardware validation.
 
 ## Troubleshooting
 
@@ -164,15 +147,15 @@ backlog.
 - **No trigger tones:** enable **Steam Controller 2026** and
   **Steam Controller Trigger Haptics**, then restart. Confirm the launch-time
   GameInput L2/R2 capability is available and the raw HID output handle opened.
-  Native vibration input additionally requires its existing source hook;
-  scalar L2/R2 fallback remains a separate source.
+  The route uses the generic GameInput L2/R2 channels and has no dependency on
+  a PlayStation or DualSense trigger hook.
 - **General rumble is too strong or inactive:** check **Grip Rumble** and
   **Grip Rumble Intensity** independently of the trackpad/trigger switches.
 
 ## Evidence and release validation
 
-Software tests cover event selection, intensity conversion, trigger amplitude
-mapping, per-side report encoding, invalid-side/zero-level rejection,
+Software tests cover event selection, intensity conversion, generic L2/R2
+scalar gain mapping, per-side report encoding, invalid-side/zero-level rejection,
 renewal cadence, gain-change minimum gap and fixed report bytes. These are
 source-level test cases; this page does not claim that the complete suite has
 passed.
