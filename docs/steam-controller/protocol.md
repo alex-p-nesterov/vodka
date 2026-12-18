@@ -1,6 +1,6 @@
 # Steam Controller (Triton): device and protocol reference — RC
 
-**Branch:** `0.7.7/steamcontroller/rc.2`  
+**Branch:** `main`  
 **Implementation sources:** `crates/larp-hle/src/modules/gameinput/sdl.rs` and `gameinput/steam.rs`.
 
 This page documents the protocol surface that the RC code actually uses. Report layouts are based on the VODKA encoders and community reverse-engineering references; they are not an official Valve application specification. Where the source only encodes a report but hardware acceptance is absent, that distinction is explicit.

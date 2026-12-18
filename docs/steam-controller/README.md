@@ -1,6 +1,6 @@
 # Steam Controller (2026 / Triton) — RC implementation reference
 
-**Branch:** 0.7.7/steamcontroller/rc.2  
+**Branch:** main  
 **Status:** end-to-end Steam Controller functionality is user-confirmed working through both direct USB and the Proteus Puck receiver on Windows x64.
 
 This documentation covers the Steam Controller input mapper and output paths implemented in this RC branch. The user has confirmed that the controller starts and all implemented functions work through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304) on Windows x64. The reported working set for both connections includes ordinary controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. These are separate user-reported manual results; they do not establish Nereid-receiver acceptance. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux. No Steam Machine is available for this project's testing, so Nereid cannot currently be tested and remains unverified. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.

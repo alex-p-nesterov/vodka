@@ -1,6 +1,6 @@
 # Steam Controller — RC release checklist
 
-Branch: 0.7.7/steamcontroller/rc.2
+Branch: main (snapshot from RC3 commit `34b8252c705b26e0b21729a256ef395bbb6750a3`).
 
 This checklist separates confirmed user-reported functionality from source-level verification and optional edge-case hardening. Hardware results below are limited to Windows x64 and the transports explicitly tested.
 
@@ -41,7 +41,7 @@ Firmware, exact tested artifact name/run, exact VODKA source commit and SDL3.dll
 - [ ] Review shared GameInput tests for feedback mute generations, rumble routing and target handoff.
 - [ ] Confirm there are no new compiler warnings/errors or unintended changes outside this RC branch.
 
-A successful earlier Windows release build is documented in docs/development/windows-release.md. Documentation-only commits since that build do not change the compiled code, but the final tested artifact's exact provenance should still be recorded before publishing.
+A successful earlier Windows release build is documented in docs/development/windows-release.md, but it predates the final RC3 source snapshot. The final Windows Checks and Linux Checks both passed for the exact current `main` SHA; neither result is a Windows release artifact. Record the final artifact's exact provenance before publishing.
 
 ## 3. Remaining edge-case coverage
 
@@ -94,4 +94,4 @@ When available, append these metadata to the test record:
 
 The user-reported Windows x64 functional baseline is confirmed for direct USB and Proteus Puck, including all implemented input and output feature groups listed above. Live switching with Flydigi Direwolf 2 is confirmed through both transports, and reconnect within the same game session is reported working.
 
-The remaining work is source/CI evidence, artifact provenance and targeted edge-case coverage. Do not describe Nereid or DualSense as failed: their hardware is unavailable for this project. Do not claim that every optional edge case has passed merely because the baseline functions work.
+The current source CI baseline is green on the exact `main` commit (Windows Checks #121 and Linux Checks #35). Remaining work is the final Windows release artifact/provenance and targeted optional edge-case coverage. Do not describe Nereid or DualSense as failed: their hardware is unavailable for this project. Do not claim that every optional edge case has passed merely because the baseline functions work.

@@ -6,7 +6,7 @@ The repository has a dedicated GitHub Actions workflow for producing the Windows
 
 The **Windows release build** workflow:
 
-- Runs on pushes to `0.7.7/steamcontroller/rc.2` when files under `apps/`, `crates/`, `launcher/`, `shaders/`, `scripts/` or `linux/`, the Cargo manifests/lockfile, the Rust toolchain file, or the workflow itself change.
+- Runs on pushes to `0.7.7/steamcontroller/rc.2` and `0.7.7/steamcontroller/rc.3` when files under `apps/`, `crates/`, `launcher/`, `shaders/`, `scripts/` or `linux/`, the Cargo manifests/lockfile, the Rust toolchain file, or the workflow itself change. The workflow currently does **not** have a `main` push trigger; use `workflow_dispatch` for a build from `main` until that trigger is added.
 - Can also be started manually with **Actions → Windows release build → Run workflow** (`workflow_dispatch`).
 - Uses the `windows-2025` runner, Node.js 24, pnpm 11.21.0, Rust from `rust-toolchain.toml`, NSIS and the pinned release DXC.
 - Downloads DXC through `scripts/ci-dxc.ps1`. The helper verifies the SHA-512 digest of the pinned Microsoft Windows SDK NuGet package before extracting the compiler and its runtime DLLs.
@@ -15,7 +15,7 @@ The **Windows release build** workflow:
 
 A successful workflow run is not a published GitHub Release. To retrieve the build, open the successful run and download its artifact from the **Artifacts** section.
 
-The first verified Windows release build and Windows checks both passed on 2026-12-18: [Windows release build run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018767) · [Windows checks run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018795).
+The first verified Windows release build and Windows checks both passed on 2026-12-18: [Windows release build run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018767) · [Windows checks run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018795). For the current `main` source snapshot (`34b8252c`), [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081) and [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041) both passed. The RC3 Windows release-build attempt for the parent commit was cancelled; no Windows release artifact for the current `main` SHA is documented yet.
 
 ## Build locally on Windows
 

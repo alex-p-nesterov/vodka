@@ -1,6 +1,6 @@
 # Steam Controller: SDL runtime and host-call contract — RC
 
-**Branch:** `0.7.7/steamcontroller/rc.2`  
+**Branch:** `main`  
 **Primary implementation:** `crates/larp-hle/src/modules/gameinput/sdl.rs`.
 
 This page describes the host runtime and the native calls made by the Steam Controller adapter. For the full per-call signature inventory and Triton report layouts, see [protocol.md](protocol.md).

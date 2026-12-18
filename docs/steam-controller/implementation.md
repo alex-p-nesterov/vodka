@@ -1,6 +1,6 @@
 # Steam Controller (Triton): source walkthrough — RC
 
-**Branch:** `0.7.7/steamcontroller/rc.2`  
+**Branch:** `main`  
 **Primary sources:**
 - `crates/larp-hle/src/modules/gameinput.rs`
 - `crates/larp-hle/src/modules/gameinput/feedback.rs`

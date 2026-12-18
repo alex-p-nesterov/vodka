@@ -1,6 +1,6 @@
 # Steam Controller: common GameInput integration and output ownership — RC
 
-**Branch:** `0.7.7/steamcontroller/rc.2`  
+**Branch:** `main`  
 **Scope:** the implemented Steam Controller SDL source and the shared GameInput wrapper.
 
 This document describes how the Steam Controller mapper fits into VODKA's existing controller infrastructure. Native PlayStation output remains a separate implementation.

@@ -1,6 +1,6 @@
 # Steam Controller (Triton): haptics and output — RC
 
-**Branch:** `0.7.7/steamcontroller/rc.2`  
+**Branch:** `main`  
 **Status:** implementation reference for the output paths included in this branch.
 
 This page describes the two Steam Controller output paths currently implemented in VODKA: general game rumble and discrete trackpad effects. Report layouts are based partly on community reverse-engineering material, not an official Valve application specification.

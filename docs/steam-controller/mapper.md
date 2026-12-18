@@ -1,6 +1,6 @@
 # Steam Controller (2026 / Triton): mapper and input — RC
 
-**Branch:** `0.7.7/steamcontroller/rc.2`  
+**Branch:** `main`  
 **Runtime:** Windows x64, exactly SDL 3.4.20  
 **Implementation:** `crates/larp-hle/src/modules/gameinput/steam.rs` and `gameinput/sdl.rs`.
 
