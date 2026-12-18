@@ -5,7 +5,7 @@
 
 This page describes the host runtime and the native calls made by the Steam Controller adapter. For the full per-call signature inventory and Triton report layouts, see [protocol.md](protocol.md).
 
-**Manual status:** the user confirms that the Steam Controller starts and all implemented input/output functions work through the Proteus Puck receiver (28DE:1304) on Windows x64. USB is not covered by this Puck result. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux; no Steam Machine is available for this project's testing, so Nereid cannot currently be physically tested and remains unverified. A clean packaged-runtime check and lifecycle/failure edge cases remain separate acceptance items.
+**Manual status:** the user confirms that the Steam Controller starts and all implemented input/output functions work through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304) on Windows x64. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux; no Steam Machine is available for this project's testing, so Nereid cannot currently be physically tested and remains unverified. A clean packaged-runtime check and lifecycle/failure edge cases remain separate acceptance items.
 
 ## 1. Runtime contract
 
@@ -117,7 +117,7 @@ Before changing SDL or HIDAPI bindings:
 4. Recheck event structure sizes/alignment, event type constants, sensor timestamps, touchpad access and VID/PID calls.
 5. Recheck HIDAPI path/handle behavior and report writes on each supported transport.
 6. Run software tests and the complete Windows CI workflow.
-7. The Proteus Puck has a user-reported end-to-end functional pass. Perform separate physical input/output tests on USB before claiming it is verified; record actual actuator response. Nereid is the Steam Machine Linux receiver and cannot currently be tested because no Steam Machine is available.
+7. Direct USB and Proteus Puck each have user-reported end-to-end functional passes. Record actual actuator response and exact build/runtime details in the release record. Nereid is the Steam Machine Linux receiver and cannot currently be tested because no Steam Machine is available.
 
 Do not weaken the version gate or integrity checks as a workaround for a mismatched runtime.
 

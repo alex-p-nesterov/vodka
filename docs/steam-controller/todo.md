@@ -2,13 +2,14 @@
 
 **Branch:** release-candidate/steamcontroller
 
-This page separates the user-reported Puck functional pass from remaining release-quality acceptance work. A check mark in the first section records the tested Proteus Puck path only; it does not imply USB/Nereid acceptance or completion of every edge-case test.
+This page records user-reported functional passes for direct USB and Proteus Puck separately from remaining release-quality acceptance work. These results do not imply Nereid acceptance or completion of every edge-case test.
 
-## 1. Confirmed in the current manual setup — Proteus Puck
+## 1. Confirmed in the current manual setup — USB and Proteus Puck
 
-The user reports that VODKA starts and all implemented Steam Controller functions are available through the Proteus Puck receiver on Windows x64.
+The user reports that VODKA starts and all implemented Steam Controller functions are available through both direct USB and the Proteus Puck receiver on Windows x64.
 
-- [x] Proteus Puck receiver identified by the supported 28DE:1304 hardware ID.
+- [x] Direct USB controller identified by the supported 28DE:1302 hardware ID — user-reported end-to-end functional pass.
+- [x] Proteus Puck receiver identified by the supported 28DE:1304 hardware ID — user-reported end-to-end functional pass.
 - [x] Ordinary controller controls.
 - [x] Left and right touchpad input.
 - [x] Gyroscope camera input.
@@ -16,9 +17,9 @@ The user reports that VODKA starts and all implemented Steam Controller function
 - [x] General game rumble.
 - [x] Discrete trackpad haptic effects.
 
-Firmware, SDL3.dll SHA-256 and exact VODKA build identity were not supplied. This is a user-reported functional result, not a substitute for automated checks or edge-case testing.
+For both transports, the reported working set includes all listed input and output functions. Firmware, SDL3.dll SHA-256 and exact VODKA build identity were not supplied. These are user-reported functional results, not substitutes for automated checks or edge-case testing.
 
-The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA commit still need to be written into the release record. Do not extrapolate this single functional report to every supported USB/receiver transport.
+The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA commit still need to be written into the release record.
 
 ## 2. Required before release
 
@@ -33,11 +34,11 @@ The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA co
 
 ### B. Real-device input matrix
 
-For every testable transport that will be advertised as supported, record a separate pass/fail result. Nereid is listed for protocol completeness: it is the receiver built into Steam Machine (Linux). No Steam Machine is available for this project, so a physical Nereid test cannot currently be performed; this is an unavailable test environment, not a test failure.
+USB and Proteus Puck have separate user-reported functional passes. Nereid is listed for protocol completeness: it is the receiver built into Steam Machine (Linux). No Steam Machine is available for this project, so a physical Nereid test cannot currently be performed; this is an unavailable test environment, not a test failure.
 
 | Device / transport | VID:PID | Result |
 |---|---|---|
-| Steam Controller over USB | 28DE:1302 | [ ] |
+| Steam Controller over USB | 28DE:1302 | [x] User-reported end-to-end functional pass |
 | Proteus Puck receiver | 28DE:1304 | [x] User-reported end-to-end functional pass |
 | Nereid receiver (Steam Machine, Linux) | 28DE:1305 | Not testable — no Steam Machine available |
 
@@ -54,10 +55,10 @@ For each tested transport:
 
 ### C. Haptic and rumble acceptance
 
-- [x] General rumble is available through the Puck in the reported functional test.
+- [x] General rumble is available through direct USB and Puck in the reported functional tests.
 - [ ] Verify low-only, high-only, low+high and stop requests independently; verify Grip Rumble off and intensity values 0%, 50%, 100% and 200%.
 - [ ] Verify ordinary rumble refresh, stop latency and no stuck output after mute, target handoff, disconnect or application exit.
-- [x] Trackpad haptic functionality is available through the Puck in the reported functional test.
+- [x] Trackpad haptic functionality is available through direct USB and Puck in the reported functional tests.
 - [ ] Verify left click/release and right movement ticks independently, including initial-contact/stationary-touch silence, movement threshold and cooldown.
 - [ ] Verify trackpad intensity limits and the default 0x82 report bytes/selectors.
 - [ ] Verify optional HIDAPI export/handle absence, failed write, retry and recovery.
@@ -94,4 +95,4 @@ For each hardware result, record:
 
 ## 4. Release decision
 
-The current user report establishes that all implemented Steam Controller functions work through the Proteus Puck receiver. It does not establish USB hardware support, nor does it close automated checks, haptic stop/failure cases, shared-controller regressions or the packaged-artifact smoke test. Nereid is the Steam Machine Linux receiver; no Steam Machine is available for testing, so that transport remains unverified and cannot currently be tested. Keep hardware claims limited to the Puck.
+The current user report establishes that all implemented Steam Controller functions work through both direct USB and the Proteus Puck receiver. It does not close automated checks, haptic stop/failure cases, shared-controller regressions or the packaged-artifact smoke test. Nereid is the Steam Machine Linux receiver; no Steam Machine is available for testing, so that transport remains unverified and cannot currently be tested. Keep hardware claims limited to the two tested Windows x64 transports.

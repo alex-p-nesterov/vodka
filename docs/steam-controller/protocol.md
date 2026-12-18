@@ -151,9 +151,7 @@ The two additional analog input axes are exposed as part of the normal gamepad s
 
 ## 6. Functional status and hardware acceptance
 
-The user confirms that all implemented Steam Controller functions work through the Proteus Puck receiver (VID:PID 28DE:1304) on Windows x64. The reported working set includes standard controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. Firmware, exact VODKA build and SDL DLL hash were not supplied, so this is a Puck-specific manual result rather than a fully reproducible hardware record.
-
-USB controller (28DE:1302) still requires an independent hardware check. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux. No Steam Machine is available for this project's testing, so Nereid cannot currently be tested; its hardware status remains unverified, not failed. VODKA's Steam Controller implementation is scoped to Windows x64, and Linux support is not claimed. Additional edge-case checks should cover reconnect, sensor availability, haptic stop/failure handling and the exact report response.
+The user confirms that all implemented Steam Controller functions work through both direct USB (VID:PID 28DE:1302) and the Proteus Puck receiver (VID:PID 28DE:1304) on Windows x64. The reported working set for both connections includes standard controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. Firmware, exact VODKA build and SDL DLL hash were not supplied, so these are user-reported manual results rather than fully reproducible hardware records. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux. No Steam Machine is available for this project's testing, so Nereid cannot currently be tested; its hardware status remains unverified, not failed. VODKA's Steam Controller implementation is scoped to Windows x64, and Linux support is not claimed. Additional edge-case checks should cover reconnect, sensor availability, haptic stop/failure handling and the exact report response.
 
 The low/high SDL rumble lanes remain general motor channels; this document does not assign them to left/right physical actuators.
 

@@ -5,7 +5,7 @@
 
 This page describes the two Steam Controller output paths currently implemented in VODKA: general game rumble and discrete trackpad effects. Report layouts are based partly on community reverse-engineering material, not an official Valve application specification.
 
-**Manual status:** the user confirms that haptic functionality works through the Proteus Puck receiver (28DE:1304). This includes the controller's available rumble and trackpad-haptic functions. Ordinary GameInput rumble and discrete trackpad effects remain separate paths; this manual result does not verify USB or Nereid transports.
+**Manual status:** the user confirms that haptic functionality works through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304). This includes the controller's available rumble and trackpad-haptic functions. Ordinary GameInput rumble and discrete trackpad effects remain separate paths; Nereid is not covered.
 
 ## 1. Output inventory
 
@@ -83,7 +83,7 @@ A positive `SDL_hid_write` result is a host-side transport result only. It is no
 
 ## 5. Verification and release acceptance
 
-The user confirms that haptic functionality is available through the Puck receiver. Focused source tests cover event selection, intensity conversion, report encoding and selected HID write helpers. This is a functional report, not a complete stress/failure matrix or proof for every supported transport.
+The user confirms that haptic functionality is available through both direct USB and the Puck receiver. Focused source tests cover event selection, intensity conversion, report encoding and selected HID write helpers. These are functional reports, not a complete stress/failure matrix or proof for every supported transport.
 
 Remaining acceptance work:
 
@@ -91,7 +91,7 @@ Remaining acceptance work:
 - Exercise trackpad boundaries: initial-contact and stationary-touch silence, movement threshold/cooldown and minimum/maximum intensity.
 - Exercise failure handling: missing HIDAPI export, failed open/write, retry/recovery and continued ordinary input when trackpad output is unavailable.
 - Exercise lifecycle: unplug/reconnect, application exit, source-target handoff and mute must not leave an actuator running.
-- Test USB separately before claiming it is hardware-verified. Nereid (28DE:1305) is the receiver built into Steam Machine (Linux); no Steam Machine is available for this project's testing, so that transport cannot currently be physically validated and remains unverified.
+- Nereid (28DE:1305) is the receiver built into Steam Machine (Linux); no Steam Machine is available for this project's testing, so that transport cannot currently be physically validated and remains unverified.
 
 Record the exact device/receiver, firmware, transport, VODKA commit, SDL 3.4.20 DLL SHA-256, observed effect and relevant log output. A successful SDL HIDAPI write is not by itself proof of a physical response. Do not infer a left/right physical actuator mapping from the low/high API parameter names.
 
