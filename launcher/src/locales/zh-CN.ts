@@ -1696,4 +1696,11 @@ export default {
   "B": "B",
   "X": "X",
   "Y": "Y",
+  "Enable Steam Controller 2026 first.": "请先启用 Steam Controller 2026。",
+  "Enable Trackpad Haptics to adjust intensity.": "启用触控板触觉反馈后即可调整强度。",
+  "Enable Grip Rumble to adjust intensity.": "启用握把震动后即可调整强度。",
+  "Enable the left touchpad to configure these options.": "启用左侧触控板后即可配置这些选项。",
+  "Select Analog Stick mode to configure these options.": "选择模拟摇杆模式后即可配置这些选项。",
+  "Enable Right Touchpad Camera to adjust sensitivity.": "启用右侧触控板镜头控制后即可调整灵敏度。",
+  "Enable Gyroscope Camera to configure these options.": "启用陀螺仪镜头控制后即可配置这些选项。",
 } satisfies Record<string, string>
