@@ -186,13 +186,6 @@ type Export = unsafe extern "system" fn() -> isize;
 
 const TRITON_HAPTIC_COMMAND_REPORT_ID: u8 = 0x82;
 const TRITON_HAPTIC_COMMAND_REPORT_LEN: usize = 4;
-const TRITON_TRIGGER_HAPTIC_REPORT_ID: u8 = 0x83;
-const TRITON_TRIGGER_LEFT_GRIP_SIDE: u8 = 3;
-const TRITON_TRIGGER_RIGHT_GRIP_SIDE: u8 = 4;
-const TRITON_TRIGGER_TONE_HZ: u16 = 185;
-const TRITON_TRIGGER_TONE_MS: u16 = 250;
-const TRITON_TRIGGER_TONE_RENEW: Duration = Duration::from_millis(150);
-const TRITON_TRIGGER_TONE_MIN_GAP: Duration = Duration::from_millis(30);
 
 const SDL_REQUIRED_VERSION: c_int = 3_004_020;
 
@@ -222,47 +215,6 @@ fn encode_trackpad_haptic(
     effect: super::steam::HapticEffect,
 ) -> [u8; TRITON_HAPTIC_COMMAND_REPORT_LEN] {
     [TRITON_HAPTIC_COMMAND_REPORT_ID, side.report_value(), effect.command, effect.gain_db as u8]
-}
-
-/// Triton's 0x83 tone report addresses the grip actuators with a different side
-/// table from the trackpads: left grip=3, right grip=4. The tone is finite and
-/// renewed while the game's corresponding trigger-rumble channel remains active.
-fn trigger_haptic_gain_db(level: f32) -> Option<i8> {
-    if !level.is_finite() || level <= 0.0 {
-        return None;
-    }
-    let level = level.clamp(1.0 / 255.0, 1.0);
-    Some((20.0 * level.log10()).round().clamp(-23.0, 0.0) as i8)
-}
-
-fn encode_trigger_haptic_report(side: u8, level: f32) -> Option<[u8; 10]> {
-    if !matches!(side, TRITON_TRIGGER_LEFT_GRIP_SIDE | TRITON_TRIGGER_RIGHT_GRIP_SIDE) {
-        return None;
-    }
-    let gain_db = trigger_haptic_gain_db(level)?;
-    let frequency = TRITON_TRIGGER_TONE_HZ.to_le_bytes();
-    let duration = TRITON_TRIGGER_TONE_MS.to_le_bytes();
-    Some([
-        TRITON_TRIGGER_HAPTIC_REPORT_ID,
-        side,
-        gain_db as u8,
-        frequency[0],
-        frequency[1],
-        duration[0],
-        duration[1],
-        0,
-        0,
-        0,
-    ])
-}
-
-
-fn trigger_haptic_due(previous: Option<(i8, Instant)>, gain_db: i8, now: Instant) -> bool {
-    previous.is_none_or(|(last_gain, sent)| {
-        let elapsed = now.saturating_duration_since(sent);
-        elapsed >= TRITON_TRIGGER_TONE_RENEW
-            || (last_gain != gain_db && elapsed >= TRITON_TRIGGER_TONE_MIN_GAP)
-    })
 }
 
 fn encode_trackpad_effect_report(
@@ -825,13 +777,10 @@ struct Pad {
     steam: Option<SteamPad>,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
-    /// Separate HID output handle for trackpad and trigger haptics.
+    /// Separate HID output handle for trackpad effects.
     haptics: Option<HidDevice>,
     /// Suppress repeated warnings until a trackpad output write succeeds again.
     haptics_write_warned: bool,
-    trigger_haptics: Option<TritonTriggerHaptics>,
-    /// Trigger tone reports have their own warning state and retry cadence.
-    trigger_haptics_write_warned: bool,
 }
 
 struct SteamPad {
@@ -839,61 +788,6 @@ struct SteamPad {
     settings: super::steam::Settings,
     gyro_enabled: bool,
     accelerometer_enabled: bool,
-}
-
-/// Optional GameInput L2/R2 to grip-tone route for Triton.
-#[derive(Default)]
-struct TritonTriggerHaptics {
-    /// Last attempted gain and timestamp per grip side.
-    last_sent: [Option<(i8, Instant)>; 2],
-}
-
-impl TritonTriggerHaptics {
-    fn tick(
-        &mut self,
-        hid: Option<HidApi>,
-        handle: Option<HidDevice>,
-        levels: [f32; 2],
-        slot: usize,
-        warned: &mut bool,
-    ) {
-        let (Some(hid), Some(handle)) = (hid, handle) else { return };
-        let now = Instant::now();
-        for (index, (side, level)) in [
-            (TRITON_TRIGGER_LEFT_GRIP_SIDE, levels[0]),
-            (TRITON_TRIGGER_RIGHT_GRIP_SIDE, levels[1]),
-        ].into_iter().enumerate() {
-            let Some(report) = encode_trigger_haptic_report(side, level) else {
-                // A zero channel stops renewal. The firmware's finite tone expires
-                // by itself, bounding the release tail to TRITON_TRIGGER_TONE_MS.
-                self.last_sent[index] = None;
-                continue;
-            };
-            let gain_db = report[2] as i8;
-            if !trigger_haptic_due(self.last_sent[index], gain_db, now) {
-                continue;
-            }
-            // SAFETY: this SDL thread owns the separate HIDAPI output handle and
-            // the ten-byte 0x83 tone report is a fixed, typed Triton payload.
-            let written = unsafe { (hid.write)(handle, report.as_ptr(), report.len()) };
-            self.last_sent[index] = Some((gain_db, now));
-            if hid_write_succeeded(written, report.len()) {
-                if *warned {
-                    tracing::info!(slot, "Steam Controller trigger haptic HID writes resumed");
-                    *warned = false;
-                }
-            } else if !*warned {
-                tracing::warn!(
-                    slot,
-                    side,
-                    gain_db,
-                    written,
-                    "Steam Controller trigger haptic HID write failed; it will retry while the channel remains active"
-                );
-                *warned = true;
-            }
-        }
-    }
 }
 
 /// A pad's state as SDL gives it: our button bits, the axes.
@@ -1026,7 +920,6 @@ impl Thread<'_> {
         self.plug();
         self.read();
         self.rumble();
-        self.trigger_haptics();
     }
 
     /// Closes the pads that went, opens those that came.
@@ -1084,10 +977,7 @@ impl Thread<'_> {
                 && self.steam_settings.left_touchpad_mapper_enabled();
             let raw = Raw::read(&self.api, gamepad, steam_left_mapper_enabled);
             let state = raw.state();
-            let haptics = if is_steam
-                && (self.steam_settings.haptics_enabled()
-                    || self.steam_settings.trigger_haptics_enabled())
-            {
+            let haptics = if is_steam && self.steam_settings.haptics_enabled() {
                 let handle = self.api.open_haptics(id);
                 if handle.is_none() {
                     tracing::warn!(slot, "Steam Controller raw HID haptics unavailable: SDL HIDAPI output handle could not be opened");
@@ -1096,9 +986,6 @@ impl Thread<'_> {
             } else {
                 None
             };
-            if is_steam && self.steam_settings.trigger_haptics_enabled() && haptics.is_none() {
-                tracing::warn!(slot, "Steam Controller trigger haptics unavailable: raw HIDAPI output handle could not be opened");
-            }
             let steam = if steam_mapper_enabled {
                 let wants_gyro = self.steam_settings.gyro_enabled();
                 let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
@@ -1141,9 +1028,6 @@ impl Thread<'_> {
                 rumble: None,
                 haptics,
                 haptics_write_warned: false,
-                trigger_haptics: (steam_mapper_enabled && self.steam_settings.trigger_haptics_enabled())
-                    .then(TritonTriggerHaptics::default),
-                trigger_haptics_write_warned: false,
             });
             self.changes[slot] = self.changes[slot].wrapping_add(1);
             lock(&self.shared.pads)[slot] = Some(Snapshot {
@@ -1245,36 +1129,6 @@ impl Thread<'_> {
         }
     }
 
-    /// Sends GameInput's generic L2/R2 rumble channels as finite tone
-    /// reports to the Triton grip actuators. No controller-specific trigger
-    /// program is inspected or required.
-    fn trigger_haptics(&mut self) {
-        // Avoid polling shared GameInput rumble state when no Steam Controller
-        // has an active grip-haptics route.
-        if !self.pads.iter().any(|pad| {
-            pad.as_ref().is_some_and(|pad| pad.trigger_haptics.is_some())
-        }) {
-            return;
-        }
-        // GameInput SetRumble exposes independent L2/R2 channels regardless
-        // of which physical controller produced the title's rumble request.
-        // Keep this path controller-agnostic: no PlayStation trigger state,
-        // DualSense payload decoding or adaptive-trigger semantics.
-        let levels = super::steam::trigger_rumble_levels();
-        let hid = self.api.hid;
-        for (slot, pad) in self.pads.iter_mut().enumerate() {
-            let Some(pad) = pad else { continue };
-            let Some(trigger_haptics) = pad.trigger_haptics.as_mut() else { continue };
-            trigger_haptics.tick(
-                hid,
-                pad.haptics,
-                levels,
-                slot,
-                &mut pad.trigger_haptics_write_warned,
-            );
-        }
-    }
-
     /// Sends the speeds the title asked for, and again those held (a request
     /// for an empty slot is dropped, as XInput's fails); 0, 0 stops.
     fn rumble(&mut self) {
@@ -1366,27 +1220,6 @@ mod tests {
         assert!(!supported_sdl_version(3_004_018));
         assert!(!supported_sdl_version(3_004_022));
         assert!(!supported_sdl_version(3_006_000));
-    }
-
-    #[test]
-    fn trigger_haptic_reports_route_each_game_channel_to_its_matching_grip() {
-        let left = encode_trigger_haptic_report(TRITON_TRIGGER_LEFT_GRIP_SIDE, 1.0).unwrap();
-        let right = encode_trigger_haptic_report(TRITON_TRIGGER_RIGHT_GRIP_SIDE, 0.5).unwrap();
-        assert_eq!(left, [0x83, 3, 0, 185, 0, 250, 0, 0, 0, 0]);
-        assert_eq!(right, [0x83, 4, (-6_i8) as u8, 185, 0, 250, 0, 0, 0, 0]);
-        assert_eq!(encode_trigger_haptic_report(0, 1.0), None);
-        assert_eq!(encode_trigger_haptic_report(TRITON_TRIGGER_LEFT_GRIP_SIDE, 0.0), None);
-        assert_eq!(encode_trigger_haptic_report(TRITON_TRIGGER_RIGHT_GRIP_SIDE, f32::NAN), None);
-    }
-
-    #[test]
-    fn trigger_haptic_reports_refresh_and_follow_gain_changes_without_spamming() {
-        let now = Instant::now();
-        assert!(trigger_haptic_due(None, -6, now));
-        assert!(!trigger_haptic_due(Some((-6, now)), -6, now + Duration::from_millis(149)));
-        assert!(trigger_haptic_due(Some((-6, now)), -6, now + Duration::from_millis(150)));
-        assert!(!trigger_haptic_due(Some((-6, now)), -3, now + Duration::from_millis(29)));
-        assert!(trigger_haptic_due(Some((-6, now)), -3, now + Duration::from_millis(30)));
     }
 
     #[test]
@@ -1502,15 +1335,6 @@ mod tests {
         // Guide (5), Misc1 (15), Paddles (16..=19), Misc2+ (21..=25).
         assert_eq!(buttons_from(|b| matches!(b, 5 | 15..=19 | 21..=25)), 0);
         assert_eq!(buttons_from(|b| b == 0 || b == 6 || b == 20), A | MENU | VIEW);
-    }
-    #[test]
-    fn generic_gameinput_trigger_channels_map_directly_to_grip_tones() {
-        let left = encode_trigger_haptic_report(TRITON_TRIGGER_LEFT_GRIP_SIDE, 0.25).unwrap();
-        let right = encode_trigger_haptic_report(TRITON_TRIGGER_RIGHT_GRIP_SIDE, 0.75).unwrap();
-        assert_eq!(left[0..2], [0x83, TRITON_TRIGGER_LEFT_GRIP_SIDE]);
-        assert_eq!(right[0..2], [0x83, TRITON_TRIGGER_RIGHT_GRIP_SIDE]);
-        assert_eq!(left[2] as i8, -12);
-        assert_eq!(right[2] as i8, -2);
     }
 
 
