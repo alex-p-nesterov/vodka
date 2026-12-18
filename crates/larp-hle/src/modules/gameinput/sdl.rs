@@ -105,6 +105,10 @@ const SDL_GAMEPAD_BUTTON_MISC3: c_int = 22;
 const SDL_GAMEPAD_BUTTON_MISC5: c_int = 24;
 const SDL_GAMEPAD_BUTTON_MISC6: c_int = 25;
 const SDL_GAMEPAD_BUTTON_MISC4: c_int = 23;
+// SDL 3.4.20's Triton mapping sends b21 (left grip touch) to MISC5 and
+// b20 (right grip touch) to MISC6. Keep the semantic aliases explicit.
+const SDL_GAMEPAD_BUTTON_LEFT_GRIP_TOUCH: c_int = SDL_GAMEPAD_BUTTON_MISC5;
+const SDL_GAMEPAD_BUTTON_RIGHT_GRIP_TOUCH: c_int = SDL_GAMEPAD_BUTTON_MISC6;
 
 /// `SDL_GamepadButton` by position (south: Xbox A, PlayStation cross), and
 /// our bit for it. Touchpad click (20) maps to `VIEW` alongside Back (4) for
@@ -591,8 +595,8 @@ impl Api {
             left_click: button(SDL_GAMEPAD_BUTTON_TOUCHPAD),
             left_stick_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC3),
             right_stick_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC4),
-            left_grip_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC6),
-            right_grip_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_MISC5),
+            left_grip_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_LEFT_GRIP_TOUCH),
+            right_grip_touch: self.capsense(gamepad, SDL_GAMEPAD_BUTTON_RIGHT_GRIP_TOUCH),
             gyro: gyro_data,
             gyro_valid,
             gyro_timestamp_ns,
@@ -1348,6 +1352,12 @@ mod tests {
 
     fn sensor_event(which: u32, sensor: i32, timestamp: u64, data: [f32; 3]) -> GamepadSensorEvent {
         GamepadSensorEvent { _type: SDL_EVENT_GAMEPAD_SENSOR_UPDATE, _reserved: 0, _timestamp: timestamp, which, sensor, data, sensor_timestamp: timestamp }
+    }
+
+    #[test]
+    fn triton_grip_touch_mapping_keeps_left_and_right_sides_distinct() {
+        assert_eq!(SDL_GAMEPAD_BUTTON_LEFT_GRIP_TOUCH, SDL_GAMEPAD_BUTTON_MISC5);
+        assert_eq!(SDL_GAMEPAD_BUTTON_RIGHT_GRIP_TOUCH, SDL_GAMEPAD_BUTTON_MISC6);
     }
 
     #[test]
