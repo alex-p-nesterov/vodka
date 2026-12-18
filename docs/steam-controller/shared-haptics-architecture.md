@@ -1,59 +1,111 @@
-# Steam Controller 1.0: runtime architecture and ownership
+# Steam Controller: common GameInput integration and output ownership — RC
 
-**Status snapshot:** 2026-12-17  
-**Branch reviewed:** `release-candidate/steamcontroller-3`
+**Branch:** `release-candidate/steamcontroller`  
+**Scope:** Steam-specific code plus the shared GameInput wrapper it plugs into.
 
-This document describes the current Steam Controller 1.0 architecture. It is
-not a proposal for a universal haptics router and does not add work to the
-separate native PlayStation controller implementation.
+This is an implementation map, not a proposal for a universal haptics router. The native PlayStation output path remains separate. RC does not contain Steam L2/R2 trigger-rumble emulation.
 
-## 1. Input path
+## 1. Common GameInput source model
 
-The Steam Controller mapper runs inside the existing SDL3 gamepad polling
-service:
+VODKA exposes its existing virtual GameInput device backed by a source abstraction. The active source supplies pad snapshots and a rumble callback. The Steam Controller mapper is implemented inside the SDL source; it does not create another virtual device or a second gamepad source.
 
-1. SDL enumerates and opens a supported Triton controller.
-2. VODKA matches VID/PID `28DE:1302`, `28DE:1304` or `28DE:1305`.
-3. SDL provides buttons, axes, touchpads and enabled sensor data.
-4. `gameinput/steam.rs` translates those samples into VODKA's existing pad
-   state, relative camera movement and semantic haptic events.
-5. The existing GameInput/pad path consumes the resulting virtual state.
+The common model remains:
 
-The mapper is a translator, not a second gamepad-input backend. It does not
-send right-pad camera movement to the Windows cursor.
+1. Host devices (for example XInput/SDL) publish pad states through the source.
+2. VODKA merges/chooses the active input according to the existing host/HID mode.
+3. The title reads the existing virtual GameInput device.
+4. GameInput motor requests are packed into the shared rumble mailbox.
+5. The common output worker routes the newest request to the active host rumble callback or native PlayStation HID output.
 
-## 2. Output paths
+The shared GameInput poller and rumble worker retain their existing cadence. The Steam-specific SDL loop owns its own native SDL calls and runs at a roughly 1 ms polling tick.
 
-| Effect | Producer/translation | Transport and owner |
-|---|---|---|
-| General rumble `0x80` | GameInput low/high values and Steam-specific scaling | SDL rumble API on the SDL polling thread |
-| Trackpad click/tick (`0x82` default; `0x81`, `0x83`–`0x85` alternate reports) | Semantic events from physical click and right-pad movement | Typed HID report through the SDL-owned HIDAPI output handle |
+## 2. Device capability advertisement
 
-The two output paths remain independent. They have different report
-semantics, controls and stop behavior. Alternate report IDs remain within the
-trackpad path and use its zero-based side selectors.
+The common virtual `DeviceInfo` advertises the rumble-motor capability mask when it is created:
 
-## 3. Thread and lifecycle invariants
+| Mask | Meaning in VODKA |
+|---|---|
+| `0x3` | Generic low/high rumble lanes |
+| `0xF` | Low/high plus the two independent trigger-rumble channels |
 
-- The SDL polling thread owns SDL initialization, enumeration, sampling,
-  SDL rumble calls and Triton HIDAPI output handles.
-- GameInput callbacks update shared rumble state; they do not perform SDL or
-  HIDAPI writes and do not wait for device I/O.
-- A native handle is never moved to a new worker thread.
-- Disconnect and teardown close the output handle and must not leave an
-  output path active.
-- Failed output writes must not disable ordinary input; eligible later
-  opportunities may retry.
-- A host-side write success is not evidence that the physical actuator
-  responded.
+In RC, `Device::new` advertises `0xF` only if the native PlayStation trigger hooks are enabled. Otherwise it advertises `0x3`. Steam Controller settings do not widen the mask.
 
-## 4. 1.0 boundaries
+This is important: the generic GameInput `SetRumble(low, high, leftTrigger, rightTrigger)` shape is not the same as a feature being supported by every connected host pad. The RC Steam source consumes only low/high. It does not publish an L2/R2 scalar consumer, does not retain those values in Steam state, and does not convert them to a Triton grip/trackpad report.
 
-- Supported runtime: Windows x64 and exactly SDL 3.4.20.
-- Supported Steam IDs: USB `0x1302`, Puck `0x1304`, Nereid `0x1305`.
-- Native Bluetooth PID `0x1303` and Linux are not claimed.
-- PCM streaming `0x86`/`0x88` is not implemented in this scope.
-- No universal cross-controller haptics router is required for 1.0.
+The capability is a creation-time snapshot for the virtual GameInput device. It is not rewritten when a UI setting changes after the hub is constructed.
 
-See [todo.md](todo.md) for physical acceptance evidence and optional
-post-1.0 enhancements.
+## 3. Shared feedback-strength gate
+
+`gameinput/feedback.rs` stores a generation-based feedback-strength state. A mute transition invalidates previously packed requests so a stale nonzero rumble cannot be replayed after mute/unmute between worker ticks.
+
+When the game setting reaches zero, the common gate:
+- causes generic GameInput motor requests to resolve to zero;
+- clears pending native PlayStation trigger effects;
+- clears pending PadHaptics audio.
+
+There is no Steam trigger-rumble mailbox to clear in RC. The Steam general low/high rumble goes through the same common motor request and is suppressed by the common feedback generation gate. Discrete trackpad events are separately generated by mapper settings and are not an L2/R2 trigger-level consumer.
+
+## 4. Motor target selection and handoff
+
+The common wrapper tracks which physical source currently owns output. In Auto mode, it selects one host pad when that is the active source; otherwise it can select the active native HID pad. It does not intentionally send the same rumble request to both the virtual host counterpart and a native HID counterpart.
+
+The output worker compares the previous target set with the new one. It sends a zero motor request to every target that has departed before applying a new request to current targets. This prevents a device that was previously rumbling from continuing to hold its output after ownership changes.
+
+This target-selection/handoff logic is shared controller infrastructure. It is not Steam-specific and does not define the protocol used by SDL or native PlayStation hardware.
+
+## 5. Steam SDL input and output path
+
+The Steam side has three layers:
+
+| Layer | Role |
+|---|---|
+| Common GameInput/source wrapper | Receives input snapshots and generic low/high rumble requests |
+| `gameinput/steam.rs` | Pure mapping from touch/sensor/button samples to pad state, camera deltas and semantic finite trackpad haptic events |
+| `gameinput/sdl.rs` | Owns SDL and optional HIDAPI handles, samples devices, applies SDL rumble and writes short Triton trackpad reports |
+
+The normal Steam rumble output path is:
+
+`GameInput low/high` → `Feedback::motors` / common rumble mailbox → source rumble callback → `Thread::rumble` → Steam gate/scale → `SDL_RumbleGamepad`.
+
+The discrete trackpad effect path is independent:
+
+`SDL sample` → `steam::Processor::update` → `Haptics { left, right }` → `encode_trackpad_effect_report` → `SDL_hid_write`.
+
+The default trackpad report `0x82` uses zero-based selectors left=0/right=1. The optional trackpad `0x83` encoder also uses left=0/right=1. These report paths must not be confused with the deleted grip-tone `0x83` adapter.
+
+## 6. Native PlayStation separation
+
+Native PlayStation pads may own an HID input reader and their own rumble/trigger effects. The common wrapper selects the target and invokes the PlayStation adapter for those devices. The SDL source explicitly avoids taking ownership of Sony HIDAPI input where the dedicated reader is active.
+
+PlayStation trigger reports, light-bar operations, PadHaptics and device lifecycle are not routed through Steam's Triton report encoder. Steam SDL/HIDAPI handles are not reused for native PlayStation output, and no shared controller-specific report translator is introduced.
+
+## 7. Thread ownership and invariants
+
+- GameInput callbacks publish state; they do not call SDL or HIDAPI.
+- The common rumble worker owns source-target routing and invokes the selected source's rumbler.
+- The SDL polling thread owns SDL initialization, enumeration, sampling, SDL rumble and the Steam HIDAPI output handle.
+- The native PlayStation path owns its own HID reader/output and PadHaptics integration.
+- Native handles are not moved between workers.
+- Disconnect/target changes stop departed motor targets; SDL disconnect closes the optional output handle.
+- Missing/failed Steam haptic output must not disable ordinary pad input.
+- A successful host-side report write does not prove a physical actuator responded.
+
+## 8. RC boundary and source map
+
+The common wrapper remains controller-agnostic for generic motor requests, but its capability mask is conservative: Steam does not request independent L2/R2 channels. The following Steam pieces are absent in RC:
+
+- `steam_trigger_haptics` setting and `LARP_STEAM_TRIGGER_HAPTICS`;
+- `TRIGGER_RUMBLE_LEVELS` atomics and their setters/getters;
+- `TritonTriggerHaptics` grip-tone renewer;
+- right-trackpad trigger mixer;
+- any per-trigger Steam output worker.
+
+Primary source files:
+
+- `crates/larp-hle/src/modules/gameinput.rs` — `Device::new`, `Hub`, source abstraction, `motor_updates`, common rumble worker.
+- `crates/larp-hle/src/modules/gameinput/feedback.rs` — feedback generation gate and generic `Motors`.
+- `crates/larp-hle/src/modules/gameinput/steam.rs` — pure input mapper and discrete semantic trackpad events.
+- `crates/larp-hle/src/modules/gameinput/sdl.rs` — SDL source, low/high rumble and Triton short-report output.
+- `crates/larp-hle/src/modules/gameinput/playstation.rs` and `haptics.rs` — separate native PlayStation outputs.
+
+See [implementation.md](implementation.md) for a call-by-call walkthrough and [protocol.md](protocol.md) for device/API/report details.
