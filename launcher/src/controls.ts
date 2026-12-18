@@ -172,12 +172,6 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
-    key: 'steamTriggerHaptics',
-    label: 'Steam Controller Trigger-to-Grip Rumble',
-    description: "Convert the game\'s separate left/right trigger-rumble channels into grip vibration. This is rumble emulation, not adaptive-trigger resistance.",
-    control: 'toggle',
-  },
-  {
     key: 'steamHapticIntensity',
     label: 'Trackpad Haptic Intensity',
     description: 'Neutral at +50%; selectable values remain -10% to +100% in 10% steps.',
@@ -703,7 +697,7 @@ export const stickFields: string[] = [
 ]
 
 export const steamControllerFields: string[] = [
-  'steamController', 'steamHaptics', 'steamTriggerHaptics', 'steamHapticIntensity',
+  'steamController', 'steamHaptics', 'steamHapticIntensity',
   'steamGripRumble', 'steamGripRumbleIntensity',
   'steamLeftEnabled', 'steamLeftMode', 'steamLeftAlgorithm', 'steamLeftSensitivity', 'steamLeftDeadzone',
   'steamRightEnabled', 'steamRightSensitivity',
