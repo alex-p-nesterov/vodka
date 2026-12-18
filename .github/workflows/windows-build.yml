@@ -47,11 +47,17 @@ jobs:
         run: npm install --global pnpm@11.21.0
 
       - name: Install NSIS
-        run: choco install nsis --yes --no-progress
+        run: |
+          choco install nsis --yes --no-progress
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\\makensis.exe'
+          if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) {
+            throw "NSIS was installed but makensis.exe was not found at '$makensis'."
+          }
+          "MAKENSIS=$makensis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install pinned release DXC
         run: |
-          $dxc = & .\scripts\ci-dxc.ps1
+          $dxc = & .\\scripts\\ci-dxc.ps1
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $dxc -PathType Leaf)) {
             throw 'Could not install the pinned release DXC.'
           }
@@ -65,10 +71,11 @@ jobs:
           pnpm --version
           & $env:DXC -help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'DXC is not runnable.' }
-          makensis.exe /VERSION
+          & $env:MAKENSIS /VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS is not runnable.' }
 
       - name: Build and package Windows release
-        run: .\scripts\build-release.ps1
+        run: .\\scripts\\build-release.ps1
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
