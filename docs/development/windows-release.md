@@ -15,7 +15,13 @@ The **Windows release build** workflow:
 
 A successful workflow run is not a published GitHub Release. To retrieve the build, open the successful run and download its artifact from the **Artifacts** section.
 
-The first verified Windows release build and Windows checks both passed on 2026-12-18: [Windows release build run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018767) · [Windows checks run](https://github.com/alex-p-nesterov/vodka/actions/runs/50320018795). For the Steam Controller source snapshot now on `main` (`34b8252c`), [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081) and [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041) both passed. The RC3 Windows release-build attempt for the parent commit was cancelled; no Windows release artifact for the current `main` SHA is documented yet.
+On 2026-12-18, all three workflows were manually dispatched against the current `main` HEAD `e937cedb334911071ca933e26c8bb299beb0d050` and passed:
+
+- [Windows Checks](https://github.com/alex-p-nesterov/vodka/actions/runs/50343785432) — success.
+- [Linux Checks](https://github.com/alex-p-nesterov/vodka/actions/runs/50343832873) — success (`launcher` and `native-launcher`).
+- [Windows release build](https://github.com/alex-p-nesterov/vodka/actions/runs/50343931239) — success, including packaging and artifact upload.
+
+The uploaded artifact is `vodka-windows-x64-e937cedb334911071ca933e26c8bb299beb0d050` (41,470,189 bytes; SHA-256 `a6314af58de1ed85a49e7bd30829a81b8bbc415a14dba0ea797265e58ac8f1c8`). It is available until 2027-01-01. The workflow still has no automatic `main` push trigger; this successful build was started with `workflow_dispatch`.
 
 ## Build locally on Windows
 

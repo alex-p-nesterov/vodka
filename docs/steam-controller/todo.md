@@ -38,11 +38,11 @@ Firmware, exact tested artifact name/run, exact VODKA source commit and SDL3.dll
 - [x] Windows checks passed for the exact Steam Controller source snapshot now on `main` (`34b8252c`): [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081). This run executes `scripts/check.ps1`, packaging checks, the HLE input-mapper test suite and launcher checks.
 - [x] Linux checks passed for the same source commit: [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041). Both `launcher` and `native-launcher` jobs passed, including Linux profile tests after explicit HOME/XDG path isolation.
 - [x] The two profile tests that initially failed under GitHub Linux HOME/XDG defaults were isolated to temporary data/cache directories in `launcher/src-tauri/src/profiles.rs`.
-- [ ] Produce and retain a Windows release artifact from the current `main` branch. The RC3 Windows release-build attempt for its parent commit was cancelled; the earlier successful release build predates the final RC3 source snapshot.
+- [x] Produce and retain a Windows release artifact from the current `main` head (`e937cedb334911071ca933e26c8bb299beb0d050`): [Windows release build](https://github.com/alex-p-nesterov/vodka/actions/runs/50343931239). The artifact `vodka-windows-x64-e937cedb334911071ca933e26c8bb299beb0d050` was uploaded successfully.
 - [ ] Review focused edge-case tests for mapper gates/math, timestamp handling, haptic event/report encoding, HID write failures and sensor/touchpad recovery helpers.
 - [ ] Confirm there are no new compiler warnings/errors or unintended changes outside the intended Steam Controller scope.
 
-A successful earlier Windows release build is documented in docs/development/windows-release.md, but it predates the final RC3 source snapshot. The final Windows Checks and Linux Checks both passed for the exact Steam Controller source SHA now contained in `main`; neither result is a Windows release artifact. Record the final artifact's exact provenance before publishing.
+A successful earlier Windows release build is documented in docs/development/windows-release.md, but it predates the final RC3 source snapshot. The current `main` head has its own successful Windows Checks, Linux Checks and Windows release build (all manually dispatched against `e937cedb`). The release workflow uploaded the Windows x64 artifact; its provenance is recorded in docs/development/windows-release.md.
 
 ## 3. Remaining edge-case coverage
 
@@ -95,4 +95,4 @@ When available, append these metadata to the test record:
 
 The user-reported Windows x64 functional baseline is confirmed for direct USB and Proteus Puck, including all implemented input and output feature groups listed above. Live switching with Flydigi Direwolf 2 is confirmed through both transports, and reconnect within the same game session is reported working.
 
-The current source CI baseline is green on the exact `main` commit (Windows Checks #121 and Linux Checks #35). Remaining work is the final Windows release artifact/provenance and targeted optional edge-case coverage. Do not describe Nereid or DualSense as failed: their hardware is unavailable for this project. Do not claim that every optional edge case has passed merely because the baseline functions work.
+The current source CI baseline is green on the exact `main` commit (Windows Checks #121 and Linux Checks #35). Remaining work is targeted optional edge-case coverage. Do not describe Nereid or DualSense as failed: their hardware is unavailable for this project. Do not claim that every optional edge case has passed merely because the baseline functions work.

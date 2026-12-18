@@ -16,12 +16,13 @@ From the repository root in PowerShell, choose the checks that exercise the affe
 
 ## Current Steam Controller candidate evidence (2026-12-18)
 
-The Steam Controller source snapshot on `main` is `34b8252c705b26e0b21729a256ef395bbb6750a3` (the parent of the documentation-only update commit). The following workflows completed successfully for that exact source SHA before the branch ref was moved to `main`:
+The current `main` head `e937cedb334911071ca933e26c8bb299beb0d050` was verified directly on 2026-12-18. All three manually dispatched workflows completed successfully against this exact SHA:
 
-- [Windows Checks #121](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882081) — passed, including packaging checks, the HLE input-mapper tests and `scripts/check.ps1`.
-- [Linux Checks #35](https://github.com/alex-p-nesterov/vodka/actions/runs/50339882041) — passed; both launcher and native-launcher jobs completed successfully. The profile tests explicitly use temporary data/cache directories so ambient Linux HOME/XDG paths cannot contaminate the fixtures.
+- [Windows Checks](https://github.com/alex-p-nesterov/vodka/actions/runs/50343785432) — passed, including packaging checks, HLE input-mapper tests and runtime/launcher checks.
+- [Linux Checks](https://github.com/alex-p-nesterov/vodka/actions/runs/50343832873) — passed; both `launcher` and `native-launcher` jobs completed successfully, including packaged Tauri launcher smoke tests.
+- [Windows release build](https://github.com/alex-p-nesterov/vodka/actions/runs/50343931239) — passed; build, packaging and artifact upload steps all succeeded.
 
-These are commit-level CI results, not a Windows release build. The Windows release build attempt for the RC3 parent commit was cancelled; build a fresh artifact from the current `main` head before publishing.
+The Windows release artifact `vodka-windows-x64-e937cedb334911071ca933e26c8bb299beb0d050` was uploaded successfully (about 41.5 MB; available until 2027-01-01).
 
 Use the pinned toolchain and locked dependencies. Add `--offline` when dependencies are available. Keep separate Cargo targets per checkout. Check warnings, ignored tests and the actual binary identity. Check new files separately from tracked diffs.
 
