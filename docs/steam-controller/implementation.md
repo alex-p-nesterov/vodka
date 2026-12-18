@@ -7,7 +7,7 @@
 - `crates/larp-hle/src/modules/gameinput/sdl.rs`
 - `crates/larp-hle/src/modules/gameinput/steam.rs`
 
-This page follows the runtime from the common GameInput facade through SDL sampling, the Steam mapper and the two output paths. It describes current RC code, not the trigger-haptic experiment that remains in another branch.
+This page follows the runtime from the common GameInput facade through SDL sampling, the Steam mapper and the two output paths included in this branch.
 
 ## 1. Component boundaries
 
@@ -17,7 +17,7 @@ This page follows the runtime from the common GameInput facade through SDL sampl
 | `gameinput/feedback.rs` | Game feedback-strength generation gate and packing of common low/high motor values | No SDL/HID writes |
 | `gameinput/sdl.rs` | SDL DLL binding, pad discovery, input/sensor sampling, Steam-device lifecycle, SDL rumble and optional Triton HIDAPI output | Yes, on its SDL owner thread |
 | `gameinput/steam.rs` | Pure Steam mapper: config parsing, touchpad/gyro/paddle/shake translation and semantic trackpad haptic events | No |
-| `gameinput/playstation.rs`, `haptics.rs`, `ps5_trigger.rs` | Native PlayStation output and PadHaptics integration | Separate PlayStation-owned paths |
+| `gameinput/playstation.rs` and `haptics.rs` | Native PlayStation output and PadHaptics integration | Separate PlayStation-owned paths |
 
 The Steam mapper deliberately reuses the already existing virtual pad state and mouse-look accumulator. It is not a second GameInput backend and does not create its own worker thread.
 
@@ -50,8 +50,7 @@ On disconnect, the same thread closes the output handle and SDL gamepad handle, 
 
 - stick axes are normalized to -1..1;
 - SDL's positive-down Y axis is negated so VODKA's up direction is positive;
-- trigger axes are normalized to 0..1;
-- no new trigger-rumble interpretation is attached to these values.
+- the two additional analog axes are normalized to 0..1 and remain part of the ordinary pad state.
 
 The left touchpad physical click is treated specially only while the Steam left-pad mapper owns it. In that case SDL button 20 is consumed as `Input.left_click`; in ordinary mode it continues to map to the View button. Rear paddles and capacitive contacts are sampled as separate signals for the mapper.
 
@@ -103,7 +102,7 @@ Important defaults and ranges:
 | `LARP_STEAM_SHAKE_ACTION` | `none` | `none`, `gyro` or a supported button action |
 | `LARP_STEAM_PADDLE_*` | `none` | Four independent paddle actions |
 
-The report-kind and script settings select alternate encoders for discrete trackpad events. They are internal diagnostic/runtime settings, not a path for trigger rumble. No `LARP_STEAM_TRIGGER_HAPTICS` key exists in RC.
+The report-kind and script settings select alternate encoders for discrete trackpad events. They are internal diagnostic/runtime settings.
 
 ### 4.2 Left touchpad
 
@@ -125,7 +124,7 @@ The gyro activation condition is an OR of the configured gates: right-pad contac
 
 The processor consumes timestamped angular velocity. Samples closer than 3.5 ms are skipped. A gap longer than 35 ms re-establishes the baseline instead of accumulating an unexpectedly large delta. The angular velocity is integrated and converted to relative camera counts using the mapper's `MOUSE_COUNTS_PER_RADIAN` constant. Inversion is applied independently.
 
-Accelerometer shake uses a high-pass signal against a slowly updated gravity estimate, with a cooldown to avoid repeated triggers from one physical shake. If the configured action is a button, that button is merged into the pad state; if it is gyro, it opens a temporary gyro gate.
+Accelerometer shake uses a high-pass signal against a slowly updated gravity estimate, with a cooldown to avoid repeated activation from one physical shake. If the configured action is a button, that button is merged into the pad state; if it is gyro, it opens a temporary gyro gate.
 
 ### 4.5 Rear paddles
 
@@ -153,7 +152,7 @@ General game vibration reaches the common GameInput rumble mailbox as low/high m
 
 `Thread::rumble` invokes `SDL_RumbleGamepad(gamepad, low, high, duration)`. Nonzero requests use a 2000 ms hold and are refreshed once per second while still active. A zero value requests stop. A refused SDL rumble is logged once to avoid per-tick log spam.
 
-This path is not a trigger-emulation path. Its low/high physical actuator mapping is not confirmed, and the launcher setting is not a claim that the channels correspond to two independently addressable grips.
+Its low/high physical actuator mapping is not confirmed, and the launcher setting is not a claim that the channels correspond to two independently addressable grips.
 
 ## 7. Common controller wrapper changes and retained invariants
 
@@ -163,8 +162,8 @@ The Steam mapper is integrated into the existing GameInput source abstraction:
 - A shared rumble output worker consumes the newest packed `Motors` request and routes it to the active host rumble callback or native PlayStation HID output.
 - When the motor target changes, `motor_updates` sends zero to departed targets before applying output to replacement targets.
 - In Auto mode, the wrapper chooses a single active host or HID target; it does not intentionally rumble both physical and virtual counterparts.
-- `DeviceInfo.rumble_motors` advertises `0xF` only when the native PlayStation trigger hooks are available. Otherwise it advertises `0x3` (low/high only). Steam does not request the independent GameInput L2/R2 channels.
-- The feedback-strength generation gate invalidates stale requests. When feedback is muted in RC, it clears native PlayStation trigger effects and pending PadHaptics output; there is no Steam trigger-rumble state to clear.
+- `DeviceInfo.rumble_motors` advertises `0xF` when native PlayStation extended-effect hooks are available. Otherwise it advertises `0x3` (low/high only). Steam uses the ordinary low/high rumble channels.
+- The feedback-strength generation gate invalidates stale requests. When feedback is muted in RC, it clears native PlayStation effects and pending PadHaptics output.
 - Native PlayStation HID output and Steam SDL/HIDAPI output remain separate implementations with separate device handles and protocol encoders.
 
 The net common-wrapper impact is intentionally narrow: Steam contributes an SDL source implementation and a pure mapper, while the existing GameInput virtual device, source abstraction, pad-state model and common rumble worker remain shared. There is no universal cross-controller haptics router.
