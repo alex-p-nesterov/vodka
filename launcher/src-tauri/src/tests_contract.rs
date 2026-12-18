@@ -106,10 +106,35 @@ fn empty_config_has_the_windows_wire_defaults() {
     }"#,
     )
     .unwrap();
-    assert_eq!(to_value(Config::default()).unwrap(), defaults);
+    // serde_json distinguishes integer and floating-point Number variants,
+    // while Config fields such as f32 sensitivities serialize as floats.
+    // Normalize all JSON numbers before comparing so 5 and 5.0 are equivalent
+    // without weakening checks for missing, extra, or incorrectly named fields.
+    fn normalize_numbers(value: Value) -> Value {
+        match value {
+            Value::Number(number) => Value::Number(
+                serde_json::Number::from_f64(number.as_f64().unwrap()).unwrap(),
+            ),
+            Value::Array(values) => {
+                Value::Array(values.into_iter().map(normalize_numbers).collect())
+            }
+            Value::Object(values) => Value::Object(
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, normalize_numbers(value)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
     assert_eq!(
-        to_value(serde_json::from_str::<Config>("{}").unwrap()).unwrap(),
-        defaults
+        normalize_numbers(to_value(Config::default()).unwrap()),
+        normalize_numbers(defaults.clone())
+    );
+    assert_eq!(
+        normalize_numbers(to_value(serde_json::from_str::<Config>("{}").unwrap()).unwrap()),
+        normalize_numbers(defaults)
     );
 }
 
