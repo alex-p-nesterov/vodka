@@ -1,9 +1,9 @@
 # Steam Controller (2026 / Triton) — RC implementation reference
 
 **Branch:** release-candidate/steamcontroller  
-**Status:** core input and haptic behaviour is reported working in the current manual test setup.
+**Status:** end-to-end Steam Controller functionality is user-confirmed working through the Proteus Puck receiver on Windows x64.
 
-This documentation covers the Steam Controller input mapper and the output paths implemented in this RC branch. The current manual report confirms that the gyroscope, both touchpads, rear paddles and haptic feedback work together in the tested setup. The exact device transport, firmware and SDL DLL hash for that test have not yet been recorded, so this is not a pass for every supported transport.
+This documentation covers the Steam Controller input mapper and output paths implemented in this RC branch. The user has confirmed that the controller starts and works through the Proteus Puck receiver, with all implemented functions available: ordinary controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. This is a Puck-specific manual result; it does not establish USB-controller or Nereid-receiver acceptance. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.
 
 The supported software envelope is Windows x64, the Triton USB controller / receiver IDs below, and exactly SDL 3.4.20. Native Bluetooth PID 28DE:1303 is not matched.
 
@@ -48,13 +48,13 @@ There are two independent Steam output paths:
 - **General rumble:** the title's GameInput low/high motor values flow through the common VODKA rumble worker to the SDL source. For a Steam pad, the mapper gates and scales the values before the SDL rumble call.
 - **Trackpad effects:** the mapper emits finite semantic events (left physical click/release and right-pad movement tick). The SDL polling thread encodes a supported Triton report and writes it through a separate HIDAPI output handle.
 
-The current manual report confirms haptic feedback in the test setup. Keep the two paths separate during release acceptance: verify GameInput low/high rumble and discrete trackpad effects independently. The low/high channel names do not establish which physical actuator responds.
+The Puck manual check confirms that haptic functionality is available. Keep the two paths distinct in diagnostics: ordinary GameInput rumble and discrete trackpad effects use separate output paths. The low/high channel names do not establish which physical actuator responds.
 
 ## Verification status
 
-- **Manual functional check:** gyro, left/right touchpad input, rear paddles and haptic feedback are reported working in the current setup.
-- **Automated checks:** tests exist for mapper math, event selection, gain conversion, report layouts and transport helpers. Their passing status must be confirmed on the final RC commit.
-- **Hardware matrix:** exact device, transport, firmware and SDL DLL hash for the current manual check are not recorded here. USB, Puck and Nereid should be tracked separately before claiming all three transports are accepted.
-- **Packaging:** the extracted release artifact still needs a clean-machine smoke test.
+- **Manual functional check:** all implemented Steam Controller functions are user-confirmed working through the Proteus Puck receiver (VID:PID 28DE:1304) on Windows x64. This includes ordinary controls, both touchpads, gyro, rear paddles, general rumble and discrete trackpad haptics.
+- **Hardware matrix:** Puck is manually confirmed. USB controller (28DE:1302) and Nereid receiver (28DE:1305) have not been independently confirmed by this report. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.
+- **Automated checks:** tests exist for mapper math, event selection, gain conversion, report layouts and transport helpers; see the release checklist for outstanding CI evidence.
+- **Packaging:** a Windows release artifact has been built and uploaded. A separate clean-machine test of that extracted artifact is still a distinct acceptance item.
 
 Use [todo.md](todo.md) as the release gate. For the report field reference and code-level call sequence, start with [protocol.md](protocol.md) and [implementation.md](implementation.md).

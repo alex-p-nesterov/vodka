@@ -5,7 +5,7 @@
 
 This page describes the two Steam Controller output paths currently implemented in VODKA: general game rumble and discrete trackpad effects. Report layouts are based partly on community reverse-engineering material, not an official Valve application specification.
 
-**Manual status:** haptic feedback is reported working in the current test setup. This page keeps ordinary GameInput rumble and discrete trackpad effects separate; the release checklist must still verify both paths independently on each transport included in the release.
+**Manual status:** the user confirms that haptic functionality works through the Proteus Puck receiver (28DE:1304). This includes the controller's available rumble and trackpad-haptic functions. Ordinary GameInput rumble and discrete trackpad effects remain separate paths; this manual result does not verify USB or Nereid transports.
 
 ## 1. Output inventory
 
@@ -83,15 +83,15 @@ A positive `SDL_hid_write` result is a host-side transport result only. It is no
 
 ## 5. Verification and release acceptance
 
-The current manual report confirms working haptic feedback in the tested setup. The source also contains focused tests for event selection, intensity conversion, report encoding and selected HID write helpers. This status does not establish that every supported transport, firmware revision or output mode has passed.
+The user confirms that haptic functionality is available through the Puck receiver. Focused source tests cover event selection, intensity conversion, report encoding and selected HID write helpers. This is a functional report, not a complete stress/failure matrix or proof for every supported transport.
 
-Before release, verify these independently:
+Remaining acceptance work:
 
-- General rumble: low-only, high-only, low+high, stop, feedback mute, Grip Rumble off, and intensity at 0%, 50%, 100% and 200%.
-- Trackpad effects: left click and release; right-pad movement ticks; initial-contact and stationary-touch silence; movement threshold and cooldown; minimum/maximum intensity.
-- Failure handling: missing HIDAPI export, failed open, failed write, retry/recovery and continued ordinary input when trackpad output is unavailable.
-- Lifecycle: unplug/reconnect, application exit, source-target handoff and mute must not leave an actuator running.
-- Transport coverage: record USB, Puck and Nereid results separately for every transport included in the release.
+- Exercise general rumble edge cases: low-only, high-only, low+high, stop, feedback mute, Grip Rumble off, and intensity at 0%, 50%, 100% and 200%.
+- Exercise trackpad boundaries: initial-contact and stationary-touch silence, movement threshold/cooldown and minimum/maximum intensity.
+- Exercise failure handling: missing HIDAPI export, failed open/write, retry/recovery and continued ordinary input when trackpad output is unavailable.
+- Exercise lifecycle: unplug/reconnect, application exit, source-target handoff and mute must not leave an actuator running.
+- Test USB and Nereid separately before claiming those transports are hardware-verified.
 
 Record the exact device/receiver, firmware, transport, VODKA commit, SDL 3.4.20 DLL SHA-256, observed effect and relevant log output. A successful SDL HIDAPI write is not by itself proof of a physical response. Do not infer a left/right physical actuator mapping from the low/high API parameter names.
 

@@ -156,7 +156,7 @@ Use the game's capture action in photo mode to save a full-size SDR PNG. The fil
 
 ### Steam Controller (2026) — experimental
 
-VODKA has an opt-in SDL3 input mapper for Valve's 2026 Steam Controller: left touchpad D-pad/analog, right touchpad camera input, gyro gating and four configurable rear paddles. The verified Steam Controller connection is Windows x64 over USB/Puck and works with Steam Client closed; native Bluetooth mode and Linux support are not claimed. The existing XInput path has also been tested with a Bluetooth Flydigi Direwolf 2, with live switching between controllers and no game restart. Trackpad haptics are experimental, can be enabled in the Steam Controller settings, and have not been physically validated. See the [Steam Controller 2026 documentation](docs/steam-controller/README.md) for requirements and current limitations.
+VODKA has an opt-in SDL3 input mapper for Valve's 2026 Steam Controller: left touchpad D-pad/analog, right touchpad camera input, gyro gating and four configurable rear paddles. The Proteus Puck receiver (28DE:1304) has a user-reported Windows x64 functional pass: the controller starts and all implemented functions are available, including both touchpads, gyro, rear paddles, general rumble and trackpad haptics. USB-controller (28DE:1302) and Nereid-receiver (28DE:1305) support still require independent confirmation. Native Bluetooth mode and Linux support are not claimed. The existing XInput path has also been tested with a Bluetooth Flydigi Direwolf 2, with live switching between controllers and no game restart. See the [Steam Controller 2026 documentation](docs/steam-controller/README.md) for requirements and current limitations.
 
 ### Post-Processing & Screen Effects
 

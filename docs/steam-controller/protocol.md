@@ -151,15 +151,9 @@ The two additional analog input axes are exposed as part of the normal gamepad s
 
 ## 6. Functional status and hardware acceptance
 
-The current manual report confirms working gyro, touchpad, paddle and haptic behaviour in the tested setup. The exact controller/receiver, transport, firmware and SDL DLL hash are not yet captured in this protocol record.
+The user confirms that all implemented Steam Controller functions work through the Proteus Puck receiver (VID:PID 28DE:1304) on Windows x64. The reported working set includes standard controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. Firmware, exact VODKA build and SDL DLL hash were not supplied, so this is a Puck-specific manual result rather than a fully reproducible hardware record.
 
-The protocol and transport descriptions above are the implementation reference. Before release, capture the device identity and confirm that the expected input signals and output reports behave on each transport that will be advertised. In particular:
-
-- verify both touchpads, click edges, all four paddles and the gyro sensor;
-- verify the default 0x82 report independently for left and right trackpad events;
-- verify general GameInput rumble separately from trackpad HID reports;
-- record actual physical response rather than treating a successful host-side write as hardware proof;
-- test disconnect/reconnect and output failure without losing ordinary gamepad input.
+USB controller (28DE:1302) and Nereid receiver (28DE:1305) still require independent hardware checks before those transports are described as verified. Additional edge-case checks should cover reconnect, sensor availability, haptic stop/failure handling and the exact report response.
 
 The low/high SDL rumble lanes remain general motor channels; this document does not assign them to left/right physical actuators.
 

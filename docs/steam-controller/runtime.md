@@ -5,7 +5,7 @@
 
 This page describes the host runtime and the native calls made by the Steam Controller adapter. For the full per-call signature inventory and Triton report layouts, see [protocol.md](protocol.md).
 
-**Manual status:** the Steam input and haptic paths are reported working in the current test setup. Final acceptance still needs a clean packaged-runtime check and separate results for each advertised transport.
+**Manual status:** the user confirms that the Steam Controller starts and all implemented input/output functions work through the Proteus Puck receiver (28DE:1304) on Windows x64. USB and Nereid are not covered by this Puck result. A clean packaged-runtime check and lifecycle/failure edge cases remain separate acceptance items.
 
 ## 1. Runtime contract
 
@@ -117,7 +117,7 @@ Before changing SDL or HIDAPI bindings:
 4. Recheck event structure sizes/alignment, event type constants, sensor timestamps, touchpad access and VID/PID calls.
 5. Recheck HIDAPI path/handle behavior and report writes on each supported transport.
 6. Run software tests and the complete Windows CI workflow.
-7. Perform physical input and output tests separately on USB, Puck and Nereid; record actual actuator response.
+7. The Proteus Puck has a user-reported end-to-end functional pass. Perform separate physical input/output tests on USB and Nereid before claiming those transports; record actual actuator response.
 
 Do not weaken the version gate or integrity checks as a workaround for a mismatched runtime.
 

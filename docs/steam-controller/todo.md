@@ -2,14 +2,21 @@
 
 **Branch:** release-candidate/steamcontroller
 
-This page separates functionality already reported working in the current manual setup from the remaining work required for a release-quality acceptance record. A check mark in the first section reflects the current user-reported smoke test; it does not mean every transport or every test permutation has passed.
+This page separates the user-reported Puck functional pass from remaining release-quality acceptance work. A check mark in the first section records the tested Proteus Puck path only; it does not imply USB/Nereid acceptance or completion of every edge-case test.
 
-## 1. Confirmed in the current manual setup
+## 1. Confirmed in the current manual setup — Proteus Puck
 
-- [x] Gyroscope camera input works.
-- [x] Left and right touchpad input works.
-- [x] Rear paddle input/actions work.
-- [x] Haptic feedback works in the tested setup.
+The user reports that VODKA starts and all implemented Steam Controller functions are available through the Proteus Puck receiver on Windows x64.
+
+- [x] Proteus Puck receiver identified by the supported 28DE:1304 hardware ID.
+- [x] Ordinary controller controls.
+- [x] Left and right touchpad input.
+- [x] Gyroscope camera input.
+- [x] Rear paddle input/actions.
+- [x] General game rumble.
+- [x] Discrete trackpad haptic effects.
+
+Firmware, SDL3.dll SHA-256 and exact VODKA build identity were not supplied. This is a user-reported functional result, not a substitute for automated checks or edge-case testing.
 
 The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA commit still need to be written into the release record. Do not extrapolate this single functional report to every supported USB/receiver transport.
 
@@ -31,7 +38,7 @@ For every transport that will be advertised as supported, record a separate pass
 | Device / transport | VID:PID | Result |
 |---|---|---|
 | Steam Controller over USB | 28DE:1302 | [ ] |
-| Proteus Puck receiver | 28DE:1304 | [ ] |
+| Proteus Puck receiver | 28DE:1304 | [x] User-reported end-to-end functional pass |
 | Nereid receiver | 28DE:1305 | [ ] |
 
 For each tested transport:
@@ -47,11 +54,11 @@ For each tested transport:
 
 ### C. Haptic and rumble acceptance
 
-- [ ] Verify GameInput low-only, high-only, low+high and stop requests independently.
-- [ ] Verify Grip Rumble off sends stop/zero and intensity values 0%, 50%, 100% and 200%.
+- [x] General rumble is available through the Puck in the reported functional test.
+- [ ] Verify low-only, high-only, low+high and stop requests independently; verify Grip Rumble off and intensity values 0%, 50%, 100% and 200%.
 - [ ] Verify ordinary rumble refresh, stop latency and no stuck output after mute, target handoff, disconnect or application exit.
-- [ ] Verify left trackpad click and release independently.
-- [ ] Verify right trackpad movement tick, initial-contact silence, stationary-touch silence, movement threshold and cooldown.
+- [x] Trackpad haptic functionality is available through the Puck in the reported functional test.
+- [ ] Verify left click/release and right movement ticks independently, including initial-contact/stationary-touch silence, movement threshold and cooldown.
 - [ ] Verify trackpad intensity limits and the default 0x82 report bytes/selectors.
 - [ ] Verify optional HIDAPI export/handle absence, failed write, retry and recovery.
 - [ ] Confirm that loss of trackpad HIDAPI output does not stop ordinary input or general rumble.
@@ -87,4 +94,4 @@ For each hardware result, record:
 
 ## 4. Release decision
 
-The current manual report establishes that the core feature set works in one test setup. The RC should be treated as release-ready only after the final-commit automated checks, advertised transport matrix, haptic stop/failure cases, shared-controller regressions and packaged-artifact smoke test have recorded results. If a transport is not tested, either test it before release or narrow the published support statement.
+The current user report establishes that all implemented Steam Controller functions work through the Proteus Puck receiver. It does not establish USB or Nereid hardware support, nor does it close automated checks, haptic stop/failure cases, shared-controller regressions or the packaged-artifact smoke test. Keep transport claims limited to the Puck until the other transports have independent results.

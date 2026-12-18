@@ -6,7 +6,7 @@
 
 The Steam mapper is a translator inside VODKA's existing SDL gamepad source. It converts the supported controller's SDL buttons, axes, touchpads and sensors into the existing GameInput pad state, camera-look deltas and optional discrete trackpad haptic events. It does not create a second gamepad-input backend.
 
-**Manual status:** the current test setup is reported to pass gyro camera input, both touchpads and rear-paddle actions. The exact transport and firmware are not recorded in this document; see [todo.md](todo.md) for the remaining release matrix.
+**Manual status:** the user confirms that all implemented controller functions work through the Proteus Puck receiver (28DE:1304), including ordinary controls, both touchpads, gyro, all configured rear-paddle actions, general rumble and trackpad haptics. This result is specific to Puck; USB and Nereid remain separate unverified transports. Firmware, SDL DLL hash and exact build identity were not supplied.
 
 ## 1. Compatibility and requirements
 
@@ -173,10 +173,8 @@ The ordinary GameInput rumble path remains separate from discrete trackpad hapti
 
 ## 12. Verification and release acceptance
 
-The current manual report confirms that gyro, touchpad input and rear paddles work in the tested setup. The source contains focused tests for D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection and bounded sensor-event handling. Do not treat the existence of those tests as a passing test result.
+The user-reported Puck test confirms the complete implemented feature set is available in an actual running setup. The source also contains focused tests for D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection and bounded sensor-event handling; the existence of those tests is not itself a passing CI result.
 
-Before release, confirm the final behaviour in a real title: left-pad D-pad and both analog modes, right-pad camera control, gyro activation gates and inversion, all four paddle slots (including simultaneous presses), and the fallback View-button mapping when the mapper is disabled. Also check that missing/disabled sensors do not break ordinary buttons, axes or touchpads.
-
-Run the USB, Puck and Nereid device checks separately for every transport that will be advertised as supported. Record the device/receiver, firmware, transport, SDL DLL version/hash, VODKA commit and test result. The full software and packaging gate is in [todo.md](todo.md).
+The Puck result covers the user's reported working configuration. Remaining validation is about recording the exact firmware, SDL DLL hash and VODKA build, exercising edge cases (sensor loss, reconnect, simultaneous paddle actions and fallback View mapping), and independently testing USB and Nereid before advertising those transports as hardware-verified. The full software and packaging gate is in [todo.md](todo.md).
 
 For the full source trace see [implementation.md](implementation.md); for device and API call details see [protocol.md](protocol.md).
