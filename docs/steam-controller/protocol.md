@@ -149,7 +149,21 @@ Report families have distinct layouts and side tables. Do not copy the `0x81` si
 
 The two additional analog input axes are exposed as part of the normal gamepad state.
 
-## 6. References
+## 6. Functional status and hardware acceptance
+
+The current manual report confirms working gyro, touchpad, paddle and haptic behaviour in the tested setup. The exact controller/receiver, transport, firmware and SDL DLL hash are not yet captured in this protocol record.
+
+The protocol and transport descriptions above are the implementation reference. Before release, capture the device identity and confirm that the expected input signals and output reports behave on each transport that will be advertised. In particular:
+
+- verify both touchpads, click edges, all four paddles and the gyro sensor;
+- verify the default 0x82 report independently for left and right trackpad events;
+- verify general GameInput rumble separately from trackpad HID reports;
+- record actual physical response rather than treating a successful host-side write as hardware proof;
+- test disconnect/reconnect and output failure without losing ordinary gamepad input.
+
+The low/high SDL rumble lanes remain general motor channels; this document does not assign them to left/right physical actuators.
+
+## 7. References
 
 - [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
 - [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
