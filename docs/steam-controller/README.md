@@ -54,7 +54,7 @@ the gamepad service. The managed package and SHA-256 pin are unchanged. See
 | Input mapping | Touchpads, left-pad D-pad/analog modes, right-pad camera, gyro gates, sticks, four paddles and shake action | USB/Puck input operation was reported in earlier project testing; this documentation pass did not repeat it |
 | General rumble `0x80` | SDL low/high rumble path with Steam-specific scaling | Physical actuator mapping not recorded |
 | Trackpad effects `0x82` | Semantic click/tick events, typed report encoding and HIDAPI output | Not physically validated on USB/Puck/Nereid |
-| Trigger haptics `0x83` | GameInput L2/R2 and supported native vibration mode `0x26` translated to finite grip-side tones | Not physically validated on USB/Puck/Nereid |
+| Trigger haptics `0x83` | Generic GameInput L2/R2 rumble channels translated to finite grip-side tones | Not physically validated on USB/Puck/Nereid |
 | SDL runtime | Exact 3.4.20 gate; MISC3–MISC6 contacts; raw HIDAPI output for short haptic reports | Requires the pinned 3.4.20 runtime |
 
 A passing unit test or successful SDL/HID write is not proof that a physical
@@ -69,10 +69,11 @@ See the [remaining work](todo.md) for the outstanding 1.0 acceptance record.
   state, camera deltas and typed haptic events.
 - Input continues through VODKA's existing GameInput/pad path. Relative camera
   movement is accumulated by VODKA, not sent as OS cursor motion.
-- General rumble, discrete trackpad effects and trigger-to-grip tones are
+- General rumble, discrete trackpad effects and L2/R2-to-grip tones are
   separate output paths with distinct report semantics.
-- Trigger-to-grip tones are an emulation through grip-side haptic actuators;
-  they do not provide adaptive trigger resistance.
+- L2/R2-to-grip tones consume generic GameInput rumble channels. They are an
+  emulation through grip-side actuators, not adaptive trigger resistance, and
+  do not inspect DualSense or other controller-specific trigger programs.
 
 ## Launcher settings
 
