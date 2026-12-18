@@ -1,0 +1,84 @@
+name: Windows release build
+
+on:
+  push:
+    branches:
+      - 0.7.7/steamcontroller/rc.2
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'launcher/**'
+      - 'shaders/**'
+      - 'scripts/build-release.ps1'
+      - 'scripts/ci-dxc.ps1'
+      - 'scripts/vodka-setup.nsi'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/windows-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows x64 release
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install pnpm
+        run: npm install --global pnpm@11.21.0
+
+      - name: Install NSIS
+        run: choco install nsis --yes --no-progress
+
+      - name: Install pinned release DXC
+        run: |
+          $dxc = & .\scripts\ci-dxc.ps1
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $dxc -PathType Leaf)) {
+            throw 'Could not install the pinned release DXC.'
+          }
+          "DXC=$dxc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify build tools
+        run: |
+          rustc --version
+          cargo --version
+          node --version
+          pnpm --version
+          & $env:DXC -help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'DXC is not runnable.' }
+          makensis.exe /VERSION
+
+      - name: Build and package Windows release
+        run: .\scripts\build-release.ps1
+
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vodka-windows-x64-${{ github.sha }}
+          path: |
+            dist/vodka-win64.zip
+            dist/VODKA-Setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
