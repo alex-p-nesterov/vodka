@@ -101,9 +101,9 @@ This split keeps:
 - GameInput source selection and host/HID rumble routing in the shared wrapper;
 - Steam mapping/state transitions in `steam.rs`;
 - SDL API calls and native handle lifecycle in `sdl.rs`;
-- native PlayStation trigger/PadHaptics output in its separate implementation.
+- native PlayStation haptic output in its separate implementation.
 
-The Steam Controller branch does not advertise GameInput's independent L2/R2 rumble channels and has no trigger-to-grip or trigger-to-trackpad haptic consumer.
+The Steam Controller output paths documented here are general SDL rumble and discrete trackpad effects.
 
 ## 8. Runtime change checklist
 
