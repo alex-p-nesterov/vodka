@@ -114,7 +114,8 @@ impl SensorWatchdog {
 
     fn should_retry(&self, enabled: bool, now: Instant) -> bool {
         now >= self.retry_after
-            && (!enabled || now.duration_since(self.last_progress_at) >= GYRO_SENSOR_STALL_TIMEOUT)
+            && (!enabled
+                || now.duration_since(self.last_progress_at) >= GYRO_SENSOR_STALL_TIMEOUT)
     }
 
     fn retry_attempted(&mut self, now: Instant) -> u32 {
@@ -141,14 +142,22 @@ struct TouchpadUpdate {
 }
 
 impl TouchpadState {
-    fn update(&mut self, sample: Result<super::steam::Touch, String>, now: Instant) -> TouchpadUpdate {
+    fn update(
+        &mut self,
+        sample: Result<super::steam::Touch, String>,
+        now: Instant,
+    ) -> TouchpadUpdate {
         match sample {
             Ok(touch) => {
                 let recovered = self.warned;
                 self.warned = false;
                 self.last_touch = touch;
                 self.last_success_at = Some(now);
-                TouchpadUpdate { touch, error: None, recovered }
+                TouchpadUpdate {
+                    touch,
+                    error: None,
+                    recovered,
+                }
             }
             Err(error) => {
                 let first_failure = !self.warned;
@@ -559,7 +568,11 @@ impl Api {
     /// Reads one finger from one of Triton's two SDL touchpads.
     /// A successful call with down=false is a real release; API failures stay
     /// distinct so the caller can bridge short read glitches safely.
-    fn touchpad(&self, gamepad: Gamepad, index: c_int) -> Result<super::steam::Touch, String> {
+    fn touchpad(
+        &self,
+        gamepad: Gamepad,
+        index: c_int,
+    ) -> Result<super::steam::Touch, String> {
         // SAFETY: all SDL access is confined to this thread and the pad is open.
         let count = unsafe { (self.get_num_gamepad_touchpads)(gamepad) };
         if count <= index {
@@ -573,7 +586,10 @@ impl Api {
             )
         };
         if !ok {
-            return Err(format!("SDL_GetGamepadTouchpadFinger({index}) failed: {}", self.error()));
+            return Err(format!(
+                "SDL_GetGamepadTouchpadFinger({index}) failed: {}",
+                self.error()
+            ));
         }
         if !x.is_finite() || !y.is_finite() || !pressure.is_finite() {
             return Err(format!("SDL touchpad {index} returned a non-finite finger sample"));
@@ -585,7 +601,7 @@ impl Api {
         })
     }
 
-    /// Reads the newest gyro and accelerometer samples per SDL joystick instance.
+    /// Reads the last-arriving gyro and accelerometer samples per SDL joystick instance.
     /// Only the sensor update event type is enabled on this private SDL thread,
     /// so consuming it cannot steal button/window events from another client.
     fn sensor_samples(&self) -> [Option<SensorSample>; PADS] {
@@ -1151,7 +1167,7 @@ impl Thread<'_> {
     /// The open pads' states into the snapshot.
     fn read(&mut self) {
         // Avoid touching SDL's event queue or reserving the sensor buffer when
-        // no enabled Steam pad is currently consuming gyro input.
+        // no Steam pad has gyro requested or an enabled accelerometer.
         let read_sensors = self.pads.iter().flatten().any(|pad| {
             pad.steam.as_ref().is_some_and(|steam| steam.gyro_requested || steam.accelerometer_enabled)
         });
@@ -1180,7 +1196,9 @@ impl Thread<'_> {
                 // Sensor events can stop while SDL still reports the gamepad
                 // connected. Re-arm only the gyro sensor; the gamepad handle,
                 // touchpad state and general input path remain untouched.
-                if steam.gyro_requested && steam.gyro_watchdog.should_retry(steam.gyro_enabled, now) {
+                if steam.gyro_requested
+                    && steam.gyro_watchdog.should_retry(steam.gyro_enabled, now)
+                {
                     if steam.gyro_enabled {
                         // SAFETY: this is the open SDL gamepad on its owning thread.
                         unsafe { (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, false) };
@@ -1222,7 +1240,12 @@ impl Thread<'_> {
                 let left_sample = self.api.touchpad(pad.gamepad, 0);
                 let left_update = pad.touchpads[0].update(left_sample, now);
                 if let Some(error) = left_update.error.as_deref() {
-                    tracing::warn!(slot, side = "left", %error, "Steam Controller touchpad read failed; holding the last contact briefly");
+                    tracing::warn!(
+                        slot,
+                        side = "left",
+                        %error,
+                        "Steam Controller touchpad read failed; holding the last contact briefly"
+                    );
                 } else if left_update.recovered {
                     tracing::info!(slot, side = "left", "Steam Controller touchpad reads resumed");
                 }
@@ -1230,7 +1253,12 @@ impl Thread<'_> {
                 let right_sample = self.api.touchpad(pad.gamepad, 1);
                 let right_update = pad.touchpads[1].update(right_sample, now);
                 if let Some(error) = right_update.error.as_deref() {
-                    tracing::warn!(slot, side = "right", %error, "Steam Controller touchpad read failed; holding the last contact briefly");
+                    tracing::warn!(
+                        slot,
+                        side = "right",
+                        %error,
+                        "Steam Controller touchpad read failed; holding the last contact briefly"
+                    );
                 } else if right_update.recovered {
                     tracing::info!(slot, side = "right", "Steam Controller touchpad reads resumed");
                 }
