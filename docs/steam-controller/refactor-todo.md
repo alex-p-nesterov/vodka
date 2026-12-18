@@ -31,7 +31,7 @@ Implementation note: the watcher is installed only when Steam Controller support
 - [x] Gate experimental 0x81, 0x83, 0x84 and 0x85 report formats behind `LARP_STEAM_HAPTICS_EXPERIMENTAL=1`; `LARP_STEAM_HAPTIC_REPORT` alone cannot select them.
 - [x] Close failed HID output handles and retry failed/missing opens with a bounded 2-second backoff; ordinary SDL gamepad input stays on its independent handle.
 - [x] Cover short-write rejection and retry-backoff gating with unit tests.
-- [ ] Add fake-HID tests for missing exports, null path/open failures and failed-write close/reopen behavior.
+- [x] Add fake-HID tests for each missing export, null path/open failures, short-write rejection, close and reopen behavior.
 - [ ] Record physical actuator behavior and the exact device/firmware/transport used.
 
 Implementation note: experimental reports still require the separate `LARP_STEAM_HAPTICS=1` opt-in. The experimental switch only chooses the report encoder; it does not enable haptics by itself.
