@@ -797,6 +797,19 @@ mod tests {
     }
 
     #[test]
+    fn right_grip_touch_can_gate_gyro_independently() {
+        let mut s = settings();
+        s.gyro_on_right_pad = false;
+        s.gyro_on_right_stick = false;
+        s.gyro_on_right_grip = true;
+        let mut processor = Processor::default();
+        let baseline = Input { right_grip_touch: true, gyro: [0.0, 1.0, 0.0], gyro_valid: true, gyro_timestamp_ns: 1_000_000, ..Default::default() };
+        assert_eq!(processor.update(baseline, PadState::default(), s).mouse_delta, [0, 0]);
+        let moved = Input { right_grip_touch: true, gyro: [0.0, 1.0, 0.0], gyro_valid: true, gyro_timestamp_ns: 11_000_000, ..Default::default() };
+        assert_ne!(processor.update(moved, PadState::default(), s).mouse_delta[0], 0);
+    }
+
+    #[test]
     fn left_touchpad_click_is_owned_only_when_mapper_and_left_pad_are_enabled() {
         let mut s = settings();
         assert!(s.left_touchpad_mapper_enabled());
