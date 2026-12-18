@@ -34,7 +34,7 @@ Implementation note: the watcher is installed only when Steam Controller support
 - [x] Add fake-HID tests for each missing export, null path/open failures, short-write rejection, close and reopen behavior.
 - [ ] Record physical actuator behavior and the exact device/firmware/transport used.
 
-Implementation note: experimental reports still require the separate `LARP_STEAM_HAPTICS=1` opt-in. The experimental switch only chooses the report encoder; it does not enable haptics by itself.
+Implementation note: experimental reports still require the separate `LARP_STEAM_HAPTICS=1` opt-in. The experimental switch only chooses the report encoder; it does not enable haptics by itself. Fake-HID tests exercise the optional transport boundary; full SDL pad lifecycle/recovery coverage remains a separate outstanding item below.
 
 ## P2 — Lifecycle and recovery tests
 
