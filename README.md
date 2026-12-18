@@ -272,6 +272,12 @@ Run checks from the repository root in PowerShell. The launcher check installs t
 .\scripts\tests\build-release.ps1     # Temporary packaging fixtures
 ```
 
+### Launcher localization and controller-section tests
+
+`launcher/tests/localization.test.mjs` derives required UI strings from the launcher sources and checks every supported language catalog. When adding controller settings, translate their labels, descriptions and choice labels in each catalog, while preserving placeholders and markup tokens. The Arabic catalog now covers the newer Steam Controller trackpad-haptics, grip-rumble, expanded gyro-activation and shake-action settings.
+
+`launcher/tests/settings-sections.test.mjs` keeps the Controller section aligned with the exported field groups, in order: DualSense settings, live stick settings, then `steamControllerFields`. The test checks that every expected controller key appears exactly once; update the expectation whenever a field group changes.
+
 Keep `shader-replace` beside `vodka.exe` when moving a build. If you use a custom Cargo target directory, build with that directory selected to stage the matching shaders. You can also point `LARP_SHADER_REPLACE` to an existing compiled shader folder.
 
 Keep Cargo build outputs separate for each checkout. Sharing a target directory between checkouts can reuse stale binaries. Cargo's registry cache can still be shared. Replacement shaders compile with up to four DXC workers. Use `cargo build -j 1` to compile them serially.
