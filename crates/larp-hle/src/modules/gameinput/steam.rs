@@ -549,7 +549,10 @@ impl Processor {
             // No new sensor event is not the same as a new (zero) sample.
             return [0.0; 2];
         }
-        let Some(dt) = gyro_sample_interval(&mut self.last_gyro_sample_ns, input.gyro_timestamp_ns) else {
+        let Some(dt) = gyro_sample_interval(
+            &mut self.last_gyro_sample_ns,
+            input.gyro_timestamp_ns,
+        ) else {
             return [0.0; 2];
         };
 
@@ -582,8 +585,9 @@ impl Processor {
 }
 
 /// Returns a usable interval between sensor samples. If the device or
-/// SDL restarts its sensor clock, move the baseline to the regressed timestamp
-/// immediately so subsequent samples can resume instead of being ignored forever.
+/// SDL restarts its sensor clock, move the baseline to the regressed
+/// timestamp immediately so subsequent samples can resume instead of being
+/// ignored forever.
 fn gyro_sample_interval(last: &mut Option<u64>, timestamp_ns: u64) -> Option<Duration> {
     if timestamp_ns == 0 {
         return None;
@@ -980,13 +984,19 @@ mod tests {
     fn gyro_timestamp_regression_rebases_and_stream_resumes() {
         let mut last = None;
         assert_eq!(gyro_sample_interval(&mut last, 50_000_000), None);
-        assert_eq!(gyro_sample_interval(&mut last, 60_000_000), Some(Duration::from_millis(10)));
+        assert_eq!(
+            gyro_sample_interval(&mut last, 60_000_000),
+            Some(Duration::from_millis(10))
+        );
 
         // A sensor clock reset must establish a new baseline, not pin the
         // processor forever to the larger pre-reset timestamp.
         assert_eq!(gyro_sample_interval(&mut last, 2_000_000), None);
         assert_eq!(last, Some(2_000_000));
-        assert_eq!(gyro_sample_interval(&mut last, 12_000_000), Some(Duration::from_millis(10)));
+        assert_eq!(
+            gyro_sample_interval(&mut last, 12_000_000),
+            Some(Duration::from_millis(10))
+        );
     }
 
     #[test]
@@ -997,7 +1007,10 @@ mod tests {
         assert_eq!(last, Some(10_000_000));
         assert_eq!(gyro_sample_interval(&mut last, 0), None);
         assert_eq!(last, Some(10_000_000));
-        assert_eq!(gyro_sample_interval(&mut last, 20_000_000), Some(Duration::from_millis(10)));
+        assert_eq!(
+            gyro_sample_interval(&mut last, 20_000_000),
+            Some(Duration::from_millis(10))
+        );
     }
 
     #[test]
