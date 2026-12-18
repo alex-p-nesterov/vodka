@@ -51,7 +51,8 @@ For each tested transport:
 - [ ] Verify all four paddle slots independently and in simultaneous combinations.
 - [ ] Verify the accelerometer shake action when the sensor and action are enabled.
 - [ ] Verify basic controls still work when a sensor is unavailable or disabled.
-- [ ] Verify unplug/reconnect, sleep/wake where applicable, and a fresh mapper state after reconnect.
+- [x] Unplug and reconnect the Steam Controller within the same game session — user-reported pass.
+- [ ] Verify sleep/wake where applicable and confirm a fresh mapper state after reconnect.
 
 ### C. Haptic and rumble acceptance
 
