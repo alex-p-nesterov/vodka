@@ -68,7 +68,7 @@ For each tested transport:
 ### D. Shared controller regressions
 
 - [ ] Verify ordinary non-Steam SDL controllers are unaffected.
-- [ ] Verify native PlayStation input, rumble and PadHaptics remain independent of the Steam SDL/HIDAPI path.
+- [ ] Verify native PlayStation input, rumble and PadHaptics remain independent of the Steam SDL/HIDAPI path — **not testable currently: no DualSense controller is available in the project hardware inventory.**
 - [ ] Verify Auto mode does not double-send to host and native HID counterparts.
 - [ ] Verify departed motor targets are stopped before replacement targets are used.
 - [ ] Verify feedback-strength mute invalidates queued output and no stale rumble resumes after unmute.
