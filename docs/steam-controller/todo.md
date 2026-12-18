@@ -52,7 +52,7 @@ For each tested transport:
 - [ ] Verify the accelerometer shake action when the sensor and action are enabled.
 - [ ] Verify basic controls still work when a sensor is unavailable or disabled.
 - [x] Unplug and reconnect the Steam Controller within the same game session — user-reported pass.
-- [ ] Verify sleep/wake where applicable and confirm a fresh mapper state after reconnect.
+- [ ] Confirm a fresh mapper state after reconnect.
 
 ### C. Haptic and rumble acceptance
 
