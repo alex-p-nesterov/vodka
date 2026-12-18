@@ -7,11 +7,12 @@ From the repository root in PowerShell, choose the checks that exercise the affe
 | Change | Check |
 | --- | --- |
 | One runtime area | `cargo test --locked -p larp-gpu --lib tile_copy_tests` is an example. Confirm the filter actually runs tests in the target checkout. |
-| Runtime and CLI | `.\scripts\check.ps1 -Scope Runtime` |
-| Launcher | `.\scripts\check.ps1 -Scope Launcher` installs locked dependencies, runs frontend tests and builds the UI before Tauri tests. |
-| Packaging | `.\scripts\tests\build-release.ps1` uses temporary fixtures. |
+| Runtime and CLI | `./scripts/check.ps1 -Scope Runtime` |
+| Launcher | `./scripts/check.ps1 -Scope Launcher` installs locked dependencies, runs frontend tests and builds the UI before Tauri tests. |
+| Packaging | `./scripts/tests/build-release.ps1` uses temporary fixtures. |
+| Windows release | See [Windows release build](windows-release.md) for the GitHub Actions workflow and the manual packaging command. |
 | Agent workflows | `node --test scripts/tests/pr-*.test.mjs evals/*.test.mjs` with Node 24. See [agent evaluations](../../evals/README.md). |
-| Integrated candidate | `.\scripts\check.ps1` plus packaging and any relevant hardware checks. |
+| Integrated candidate | `./scripts/check.ps1` plus packaging and any relevant hardware checks. |
 
 Use the pinned toolchain and locked dependencies. Add `--offline` when dependencies are available. Keep separate Cargo targets per checkout. Check warnings, ignored tests and the actual binary identity. Check new files separately from tracked diffs.
 
