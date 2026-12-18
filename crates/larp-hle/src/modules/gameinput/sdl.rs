@@ -1201,7 +1201,10 @@ impl Thread<'_> {
         // Avoid touching SDL's event queue or reserving the sensor buffer when
         // no Steam pad has gyro requested or an enabled accelerometer.
         let read_sensors = self.pads.iter().flatten().any(|pad| {
-            pad.steam.as_ref().is_some_and(|steam| steam.gyro_requested || steam.accelerometer_enabled)
+            !pad.gamepad.is_null()
+                && pad.steam.as_ref().is_some_and(|steam| {
+                    steam.gyro_requested || steam.accelerometer_enabled
+                })
         });
         let sensor_samples = if read_sensors { self.api.sensor_samples() } else { [None; PADS] };
         let mut changed = [None; PADS];
@@ -1482,12 +1485,21 @@ impl Thread<'_> {
     /// Sends the speeds the title asked for, and again those held (a request
     /// for an empty slot is dropped, as XInput's fails); 0, 0 stops.
     fn rumble(&mut self) {
-        let asked = std::mem::take(&mut *lock(&self.shared.rumble));
+        let mut asked = std::mem::take(&mut *lock(&self.shared.rumble));
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else {
                 continue;
             };
             if pad.gamepad.is_null() {
+                // Preserve requests received during the bounded reopen window.
+                // Do not overwrite a newer request posted after the mailbox was
+                // drained at the start of this tick.
+                if let Some(request) = asked[slot].take() {
+                    let mut pending = lock(&self.shared.rumble);
+                    if pending[slot].is_none() {
+                        pending[slot] = Some(request);
+                    }
+                }
                 continue;
             }
             let held = pad
