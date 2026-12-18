@@ -26,7 +26,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::FreeLibrary;
@@ -60,10 +60,7 @@ const SDL_INIT_GAMEPAD: u32 = 0x2000;
 const SDL_SENSOR_ACCEL: c_int = 1;
 const SDL_SENSOR_GYRO: c_int = 2;
 const SDL_EVENT_GAMEPAD_SENSOR_UPDATE: u32 = 0x659;
-const SDL_GETEVENT: c_int = 2;
 const SDL_EVENT_SIZE: usize = 128;
-const SENSOR_EVENT_BATCH_SIZE: usize = 64;
-const SENSOR_EVENT_MAX_BATCHES: usize = 4;
 /// Keep a last-known contact through a brief SDL read failure, but never let
 /// an unavailable touchpad hold a contact indefinitely.
 const TOUCHPAD_READ_GRACE: Duration = Duration::from_millis(125);
@@ -455,10 +452,9 @@ api! {
     quit: c"SDL_Quit" => unsafe extern "C" fn(),
     get_error: c"SDL_GetError" => unsafe extern "C" fn() -> *const c_char,
     free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
-    set_joystick_events_enabled: c"SDL_SetJoystickEventsEnabled" => unsafe extern "C" fn(bool),
-    set_gamepad_events_enabled: c"SDL_SetGamepadEventsEnabled" => unsafe extern "C" fn(bool),
-    set_event_enabled: c"SDL_SetEventEnabled" => unsafe extern "C" fn(u32, bool),
-    peep_events: c"SDL_PeepEvents" => unsafe extern "C" fn(*mut SdlEvent, c_int, c_int, u32, u32) -> c_int,
+    event_enabled: c"SDL_EventEnabled" => unsafe extern "C" fn(u32) -> bool,
+    add_event_watch: c"SDL_AddEventWatch" => unsafe extern "C" fn(unsafe extern "C" fn(*mut c_void, *mut SdlEvent) -> bool, *mut c_void) -> bool,
+    remove_event_watch: c"SDL_RemoveEventWatch" => unsafe extern "C" fn(unsafe extern "C" fn(*mut c_void, *mut SdlEvent) -> bool, *mut c_void),
     update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
     get_gamepads: c"SDL_GetGamepads" => unsafe extern "C" fn(*mut c_int) -> *mut u32,
     open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
@@ -476,21 +472,73 @@ api! {
     rumble_gamepad: c"SDL_RumbleGamepad" => unsafe extern "C" fn(Gamepad, u16, u16, u32) -> bool,
 }
 
-fn retain_latest_sensor_sample(samples: &mut [Option<SensorSample>; PADS], event: GamepadSensorEvent) {
+fn retain_latest_sensor_sample(
+    samples: &mut [Option<SensorSample>; PADS],
+    event: GamepadSensorEvent,
+) {
     if event._type != SDL_EVENT_GAMEPAD_SENSOR_UPDATE
         || !matches!(event.sensor, SDL_SENSOR_ACCEL | SDL_SENSOR_GYRO)
         || event.sensor_timestamp == 0
         || !event.data.iter().all(|value| value.is_finite())
-    { return; }
-    let slot = samples.iter().position(|sample| sample.as_ref().is_some_and(|s| s.which == event.which))
+    {
+        return;
+    }
+
+    let slot = samples
+        .iter()
+        .position(|sample| sample.as_ref().is_some_and(|sample| sample.which == event.which))
         .or_else(|| samples.iter().position(Option::is_none));
-    let Some(slot) = slot else { return };
-    let sample = samples[slot].get_or_insert_with(|| SensorSample { which: event.which, ..Default::default() });
-    let target = if event.sensor == SDL_SENSOR_GYRO { &mut sample.gyro } else { &mut sample.accelerometer };
-    // Queue order is the arrival order. Do not select by sensor timestamp:
-    // a controller/driver clock reset can make a newer event's timestamp
-    // smaller than the preceding event in the same drained batch.
+    let Some(slot) = slot else {
+        return;
+    };
+    let sample = samples[slot].get_or_insert_with(|| SensorSample {
+        which: event.which,
+        ..Default::default()
+    });
+    let target = if event.sensor == SDL_SENSOR_GYRO {
+        &mut sample.gyro
+    } else {
+        &mut sample.accelerometer
+    };
+
+    // Arrival order is authoritative. A controller/driver clock reset can
+    // make a newer event's timestamp smaller than the preceding timestamp.
     *target = Some((event.data, event.sensor_timestamp));
+}
+
+static SENSOR_EVENT_SAMPLES: OnceLock<Mutex<[Option<SensorSample>; PADS]>> = OnceLock::new();
+
+fn sensor_event_samples() -> &'static Mutex<[Option<SensorSample>; PADS]> {
+    SENSOR_EVENT_SAMPLES.get_or_init(|| Mutex::new([None; PADS]))
+}
+
+fn take_sensor_samples() -> [Option<SensorSample>; PADS] {
+    let mut samples = sensor_event_samples()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::mem::replace(&mut *samples, [None; PADS])
+}
+
+/// SDL event watches run on whichever thread pushes the event. Keep this
+/// callback bounded and copy-only; a process-lifetime buffer avoids userdata
+/// lifetime hazards during concurrent event delivery and watch removal.
+unsafe extern "C" fn sensor_event_watch(
+    _userdata: *mut c_void,
+    event: *mut SdlEvent,
+) -> bool {
+    if event.is_null() {
+        return true;
+    }
+
+    // SAFETY: SDL invokes the watch with a live SDL_Event for this callback.
+    let event = unsafe { (*event).sensor };
+    if event._type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE {
+        let mut samples = sensor_event_samples()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        retain_latest_sensor_sample(&mut samples, event);
+    }
+    true
 }
 
 impl Api {
@@ -609,45 +657,6 @@ impl Api {
             x: x.clamp(0.0, 1.0),
             y: y.clamp(0.0, 1.0),
         })
-    }
-
-    /// Reads the last-arriving gyro and accelerometer samples per SDL joystick instance.
-    /// Only the sensor update event type is enabled on this private SDL thread,
-    /// so consuming it cannot steal button/window events from another client.
-    fn sensor_samples(&self) -> [Option<SensorSample>; PADS] {
-        let mut events = [SdlEvent { padding: [0; SDL_EVENT_SIZE] }; SENSOR_EVENT_BATCH_SIZE];
-        let mut samples: [Option<SensorSample>; PADS] = [None; PADS];
-
-        // Drain a bounded number of full batches: a burst must not leave the
-        // mapper using an old sample, but event backlog must not stall polling.
-        for _ in 0..SENSOR_EVENT_MAX_BATCHES {
-            // SAFETY: PeepEvents writes at most SENSOR_EVENT_BATCH_SIZE complete
-            // SDL_Event unions into this array. The SDL queue is read only by
-            // the SDL-owning polling thread and only this event type is enabled.
-            let count = unsafe {
-                (self.peep_events)(
-                    events.as_mut_ptr(),
-                    events.len() as c_int,
-                    SDL_GETEVENT,
-                    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
-                    SDL_EVENT_GAMEPAD_SENSOR_UPDATE,
-                )
-            };
-            if count <= 0 {
-                break;
-            }
-            let count = (count as usize).min(events.len());
-            for event in events.iter().take(count) {
-                // SAFETY: the requested event range contains only sensor updates;
-                // compile-time assertions above pin the SDL event ABI.
-                let event = unsafe { event.sensor };
-                retain_latest_sensor_sample(&mut samples, event);
-            }
-            if count < events.len() {
-                break;
-            }
-        }
-        samples
     }
 
     /// SDL 3.4.20 exposes Triton's capacitive sensors as MISC3..MISC6 buttons.
@@ -855,7 +864,7 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
 }
 
 /// SDL loaded, its hints set and its gamepads started.
-fn sdl() -> Result<(Api, String), String> {
+fn sdl() -> Result<(Api, String, bool), String> {
     let (api, path) = Api::load()?;
     // SAFETY: SDL's functions, called on the one thread that calls SDL, with
     // terminated strings.
@@ -876,13 +885,35 @@ fn sdl() -> Result<(Api, String), String> {
             (api.quit)();
             return Err(format!("SDL's gamepads did not start: {why}"));
         }
-        // Read pad state directly; only the timestamped gyro event type is enabled.
-        (api.set_joystick_events_enabled)(false);
-        (api.set_gamepad_events_enabled)(false);
-        // Keep only timestamped sensor updates; unrelated SDL events remain
-        // disabled so this private polling thread cannot accumulate input events.
-        (api.set_event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, true);
     }
+    // Do not change process-wide SDL event enablement or consume the host's
+    // queue. Observe sensor updates only when Steam input is enabled and the
+    // host has already enabled this event type.
+    let sensor_watch_installed = if super::steam::enabled() {
+        if unsafe { (api.event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE) } {
+            *sensor_event_samples()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = [None; PADS];
+            // SAFETY: callback uses a process-lifetime buffer and null userdata.
+            let installed = unsafe {
+                (api.add_event_watch)(sensor_event_watch, std::ptr::null_mut())
+            };
+            if !installed {
+                tracing::warn!(
+                    "host pads: SDL sensor event watch could not be installed: {}",
+                    api.error()
+                );
+            }
+            installed
+        } else {
+            tracing::warn!(
+                "host pads: SDL sensor events are disabled by the host; Steam gyro input will be unavailable"
+            );
+            false
+        }
+    } else {
+        false
+    };
     // SAFETY: as above.
     let version = api.version;
     let what = format!(
@@ -892,7 +923,7 @@ fn sdl() -> Result<(Api, String), String> {
         version % 1000,
         path.display()
     );
-    Ok((api, what))
+    Ok((api, what, sensor_watch_installed))
 }
 
 /// A pad SDL opened, in a slot.
@@ -1012,12 +1043,13 @@ struct Thread<'a> {
     /// SDL refused a rumble (said once).
     rumble_refused: bool,
     steam_settings: super::steam::Settings,
+    sensor_watch_installed: bool,
 }
 
 /// The thread that owns SDL: starts it, tells `ready` how it went, then
 /// ticks for as long as the process runs.
 fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
-    let (api, what) = match sdl() {
+    let (api, what, sensor_watch_installed) = match sdl() {
         Ok(started) => started,
         Err(why) => {
             let _ = ready.send(Err(why));
@@ -1032,6 +1064,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
         refused: Vec::new(),
         rumble_refused: false,
         steam_settings: super::steam::Settings::from_env(),
+        sensor_watch_installed,
     };
     // The first poll sees the pads there are.
     thread.tick();
@@ -1230,7 +1263,11 @@ impl Thread<'_> {
                     steam.gyro_requested || steam.accelerometer_enabled
                 })
         });
-        let sensor_samples = if read_sensors { self.api.sensor_samples() } else { [None; PADS] };
+        let sensor_samples = if read_sensors && self.sensor_watch_installed {
+            take_sensor_samples()
+        } else {
+            [None; PADS]
+        };
         let mut changed = [None; PADS];
         let mut reopen_touchpads = [false; PADS];
         for (slot, pad) in self.pads.iter_mut().enumerate() {
@@ -1562,8 +1599,15 @@ impl Thread<'_> {
         }
     }
 
-    /// Closes the pads and stops SDL.
+    /// Closes the pads and releases only this module's SDL event observer.
     fn stop(&mut self) {
+        if self.sensor_watch_installed {
+            // SAFETY: these are the exact callback and userdata used at registration.
+            unsafe {
+                (self.api.remove_event_watch)(sensor_event_watch, std::ptr::null_mut())
+            };
+            self.sensor_watch_installed = false;
+        }
         for pad in self.pads.iter_mut().filter_map(Option::take) {
             if let Some(handle) = pad.haptics {
                 self.api.close_haptics(handle);
