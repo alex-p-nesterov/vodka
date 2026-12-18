@@ -252,40 +252,6 @@ fn encode_trigger_haptic_report(side: u8, level: f32) -> Option<[u8; 10]> {
 }
 
 
-/// Convert the effective DualSense trigger program to a Steam grip amplitude.
-/// Native vibration (0x26) carries a ten-zone mask and packed 3-bit amplitudes;
-/// resistance/weapon modes are deliberately not faked as vibration.
-fn steam_trigger_level(effect: [u8; 11], fallback: f32) -> f32 {
-    match effect[0] {
-        0 => fallback,
-        0x05 => 0.0,
-        0x26 => {
-            let active = u16::from_le_bytes([effect[1], effect[2]]);
-            let packed = u32::from_le_bytes([effect[3], effect[4], effect[5], effect[6]]);
-            let mut maximum = 0u8;
-            for zone in 0..10 {
-                if active & (1 << zone) != 0 {
-                    let amplitude = (((packed >> (3 * zone)) & 7) as u8) + 1;
-                    maximum = maximum.max(amplitude);
-                }
-            }
-            f32::from(maximum) / 8.0
-        }
-        0x21 | 0x25 => {
-            static WARNED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                tracing::warn!(
-                    mode = effect[0],
-                    "Steam Controller trigger haptics: native resistance effect is not representable as vibration; skipping"
-                );
-            }
-            0.0
-        }
-        _ => fallback,
-    }
-}
-
 fn trigger_haptic_due(previous: Option<(i8, Instant)>, gain_db: i8, now: Instant) -> bool {
     previous.is_none_or(|(last_gain, sent)| {
         let elapsed = now.saturating_duration_since(sent);
@@ -1274,8 +1240,9 @@ impl Thread<'_> {
         }
     }
 
-    /// Sends the game's independent L2/R2 rumble channels as finite tone
-    /// reports to the matching Triton grip actuators.
+    /// Sends GameInput's generic L2/R2 rumble channels as finite tone
+    /// reports to the Triton grip actuators. No controller-specific trigger
+    /// program is inspected or required.
     fn trigger_haptics(&mut self) {
         // Avoid polling global rumble state and taking the PlayStation trigger
         // locks when no Steam Controller has an active grip-haptics route.
@@ -1284,12 +1251,11 @@ impl Thread<'_> {
         }) {
             return;
         }
-        let fallback = super::steam::trigger_rumble_levels();
-        let native = super::playstation::triggers();
-        let levels = [
-            steam_trigger_level(native.left, fallback[0]),
-            steam_trigger_level(native.right, fallback[1]),
-        ];
+        // GameInput SetRumble exposes independent L2/R2 channels regardless
+        // of which physical controller produced the title's rumble request.
+        // Keep this path controller-agnostic: no PlayStation trigger state,
+        // DualSense payload decoding or adaptive-trigger semantics.
+        let levels = super::steam::trigger_rumble_levels();
         let hid = self.api.hid;
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else { continue };
@@ -1527,20 +1493,13 @@ mod tests {
         assert_eq!(buttons_from(|b| b == 0 || b == 6 || b == 20), A | MENU | VIEW);
     }
     #[test]
-    fn steam_trigger_source_maps_vibration_and_does_not_fake_resistance() {
-        let mut vibration = [0u8; 11];
-        vibration[0] = 0x26;
-        vibration[1] = 0b10; // zone 1 active
-        vibration[3..7].copy_from_slice(&(6u32 << 3).to_le_bytes()); // amplitude 7/8
-        assert!((steam_trigger_level(vibration, 0.2) - 0.875).abs() < 1e-6);
-        assert_eq!(steam_trigger_level([0; 11], 0.35), 0.35);
-
-        let mut resistance = [0u8; 11];
-        resistance[0] = 0x21;
-        assert_eq!(steam_trigger_level(resistance, 0.9), 0.0);
-        let mut released = [0u8; 11];
-        released[0] = 0x05;
-        assert_eq!(steam_trigger_level(released, 0.9), 0.0);
+    fn generic_gameinput_trigger_channels_map_directly_to_grip_tones() {
+        let left = encode_trigger_haptic_report(TRITON_TRIGGER_LEFT_GRIP_SIDE, 0.25).unwrap();
+        let right = encode_trigger_haptic_report(TRITON_TRIGGER_RIGHT_GRIP_SIDE, 0.75).unwrap();
+        assert_eq!(left[0..2], [0x83, TRITON_TRIGGER_LEFT_GRIP_SIDE]);
+        assert_eq!(right[0..2], [0x83, TRITON_TRIGGER_RIGHT_GRIP_SIDE]);
+        assert_eq!(left[2] as i8, -12);
+        assert_eq!(right[2] as i8, -2);
     }
 
 
