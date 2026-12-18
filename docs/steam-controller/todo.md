@@ -8,10 +8,6 @@ The 1.0 software feature set is defined by [README.md](README.md). This
 backlog does not mean the existing mapper is incomplete: it separates missing
 1.0 acceptance evidence from optional post-1.0 extensions.
 
-Steam's `0x83` grip-tone adapter consumes only generic GameInput L2/R2 rumble
-channels. It has no dependency on the PlayStation trigger-state accessor or
-DualSense-specific trigger programs.
-
 ## 1.0 acceptance evidence still to collect
 
 These are validation tasks, not new feature requirements. No physical
@@ -52,27 +48,14 @@ surface response. A successful HID write is not actuator evidence.
 - [ ] Send low-only, high-only, low+high and stop through SDL.
 - [ ] Identify which physical actuators respond to each SDL lane.
 - [ ] Verify the Grip Rumble Intensity scale, stop latency and reconnect.
-- [ ] Check coexistence with trackpad and trigger-to-grip effects.
+- [ ] Check coexistence with trackpad effects.
 
 **Needed:** each supported transport and a repeatable test stimulus that can
 drive the low and high channels independently. Record the physical actuator
 mapping rather than assuming that the two channels correspond to left/right
 grips.
 
-### D. Verify trigger-to-grip tones (`0x83`)
-
-- [ ] Drive left and right GameInput trigger-rumble channels independently.
-- [ ] Confirm report side 3 and side 4 operate the intended left/right grip.
-- [ ] Check gain updates, 150 ms renewal, zero/release tail and rapid retrigger.
-- [ ] Check mute, disconnect and shutdown while a tone is active.
-- [ ] Check interaction with general rumble and trackpad effects.
-
-**Needed:** a supported Steam device on each transport, an independent
-left/right generic GameInput L2/R2 stimulus, report capture and physical
-observation. No controller-specific trigger producer is required for this
-acceptance test.
-
-### E. Release verification
+### D. Release verification
 
 - [ ] Run the complete Windows CI workflow against the final 1.0 candidate.
 - [ ] Run focused Steam mapper, encoder and cadence tests.
@@ -89,22 +72,7 @@ validated from unit tests or CI alone.
 These are optional extensions. They are not required to describe the current
 implementation as Steam Controller 1.0.
 
-### 1. Per-device trigger haptic routing — optional
-
-At present, the generic GameInput left/right trigger levels are shared state
-and are sent to every eligible Steam Controller with trigger haptics enabled.
-
-To support independent simultaneous controllers:
-
-1. Associate trigger requests with a stable Steam device identity.
-2. Add a connection generation so stale requests cannot affect a replacement
-   device.
-3. Keep SDL/HIDAPI writes on the existing SDL owner thread; pass requests to
-   that thread without moving native handles.
-4. Define what happens when the source has no matching Steam device.
-5. Add multi-device tests for connect, disconnect, replacement, mute and stop.
-
-### 2. Bluetooth controller support (`28DE:1303`) — optional
+### 1. Bluetooth controller support (`28DE:1303`) — optional
 
 Bluetooth is not part of 1.0.
 
@@ -119,7 +87,7 @@ Required work:
 5. Add automated coverage and physical Bluetooth evidence before claiming
    support.
 
-### 3. Linux support — optional
+### 2. Linux support — optional
 
 Linux is not part of 1.0.
 
@@ -132,19 +100,19 @@ Required work:
 4. Add Linux CI and hardware tests, including disconnect/reconnect and
    permissions-denied behavior.
 
-### 4. Per-device output diagnostics — optional
+### 3. Per-device output diagnostics — optional
 
 Current failure reporting is intentionally small and rate-limited.
 
 If field debugging requires more detail:
 
-1. Add per-device send, retry and failure counters for `0x80`, `0x82`
-   and `0x83`.
+1. Add per-device send, retry and failure counters for `0x80` and the
+   selected trackpad report (`0x81`–`0x85`).
 2. Expose last error/status and device identity without logging every poll.
 3. Keep diagnostics non-blocking and owned by the SDL polling thread.
 4. Test counter reset and device replacement behavior.
 
-### 5. Broader SDL version support — optional
+### 4. Broader SDL version support — optional
 
 The supported runtime remains exactly SDL 3.4.20. Supporting a newer release
 requires an explicit compatibility change:
@@ -158,16 +126,13 @@ requires an explicit compatibility change:
 
 ## Explicit non-goals
 
-- **Adaptive trigger resistance:** not a Steam Controller feature in this
-  implementation. Grip-side haptic motors cannot change trigger travel,
-  force or breakpoints. Native resistance/weapon programs (`0x21`/`0x25`)
-  are intentionally not translated to vibration and are not a TODO.
+- **Adaptive trigger resistance:** VODKA does not implement native Steam
+  adaptive-trigger resistance or change trigger travel, force or breakpoints.
+  Native resistance/weapon programs (`0x21`/`0x25`) are intentionally not
+  translated to vibration and are not a TODO.
 - **PCM streaming (`0x86`/`0x88`):** not implemented as part of this 1.0
   scope. The 1.0 output paths are SDL rumble and the short HID haptic reports
   documented in [haptics.md](haptics.md).
-- **Native vibration frequency passthrough:** the Steam adapter uses a fixed
-  185 Hz carrier. Preserving the source frequency is not promised by 1.0 and
-  is not currently scheduled.
 - **Diagnostic report families:** alternate encoders `0x81`, `0x84` and
   `0x85` are not launcher features. Do not promote them without a defined
   user-facing effect and protocol validation.
