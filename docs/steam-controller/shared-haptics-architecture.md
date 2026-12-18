@@ -28,25 +28,22 @@ send right-pad camera movement to the Windows cursor.
 |---|---|---|
 | General rumble `0x80` | GameInput low/high values and Steam-specific scaling | SDL rumble API on the SDL polling thread |
 | Trackpad click/tick `0x82` | Semantic events from physical click and right-pad movement | Typed HID report through the SDL-owned HIDAPI output handle |
-| Trigger-to-grip tone `0x83` | GameInput L2/R2 scalar values or supported native vibration state | Finite Triton tone report through the SDL-owned HIDAPI output handle |
+| L2/R2-to-grip tone `0x83` | Generic GameInput L2/R2 scalar values | Finite Triton tone report through the SDL-owned HIDAPI output handle |
 
 The three output paths remain independent. They have different report
 semantics, controls and stop behavior. The diagnostic encoders for other
 short-report families are not launcher effects.
 
-## 3. Trigger-state integration
+## 3. Trigger-channel integration
 
-The Steam trigger-tone consumer can read two existing sources:
+The Steam grip-tone consumer reads only GameInput's independent left/right
+trigger-rumble channels. The GameInput callback publishes scalar levels into
+shared state; the SDL owner thread converts them to finite Triton `0x83`
+reports.
 
-- GameInput's independent left/right trigger-rumble channels.
-- The current native PlayStation trigger-state accessor when its source is
-  active. Steam maps vibration mode `0x26` to a grip-tone amplitude; unsupported
-  resistance/weapon modes are not converted to vibration.
-
-This is a one-way source integration for the Steam output path. It does not
-merge the PlayStation and Triton encoders, transports, device lifecycles or
-thread ownership. Changes to the native PlayStation source are outside the
-Steam Controller 1.0 backlog.
+This path is controller-agnostic. It does not call the PlayStation trigger
+accessor, decode DualSense payloads, or merge the PlayStation and Triton
+encoders, transports, device lifecycles or thread ownership.
 
 ## 4. Thread and lifecycle invariants
 
@@ -55,7 +52,7 @@ Steam Controller 1.0 backlog.
 - GameInput callbacks update shared scalar state; they do not perform SDL or
   HIDAPI writes and do not wait for device I/O.
 - A native handle is never moved to a new worker thread.
-- Mute clears pending Steam trigger levels. Disconnect and teardown must stop
+- Mute clears pending GameInput L2/R2 levels. Disconnect and teardown must stop
   future renewals and must not leave the output path active.
 - Failed output writes must not disable ordinary input; eligible later
   opportunities may retry.
