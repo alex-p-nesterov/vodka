@@ -1680,6 +1680,21 @@ mod tests {
     }
 
     #[test]
+    fn persistent_touchpad_failures_request_reopen_then_clear_after_recovery() {
+        let start = Instant::now();
+        let mut state = TouchpadState::default();
+        assert!(!state.should_reopen(start));
+
+        state.update(Err("touchpad unavailable".into()), start);
+        assert!(!state.should_reopen(start + TOUCHPAD_REOPEN_TIMEOUT - Duration::from_millis(1)));
+        assert!(state.should_reopen(start + TOUCHPAD_REOPEN_TIMEOUT));
+
+        let contact = super::super::steam::Touch { down: true, x: 0.4, y: 0.6 };
+        state.update(Ok(contact), start + TOUCHPAD_REOPEN_TIMEOUT + Duration::from_millis(1));
+        assert!(!state.should_reopen(start + TOUCHPAD_REOPEN_TIMEOUT + Duration::from_secs(10)));
+    }
+
+    #[test]
     fn touchpad_read_failure_without_a_cached_contact_stays_released() {
         let start = Instant::now();
         let mut state = TouchpadState::default();
