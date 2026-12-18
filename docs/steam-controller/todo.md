@@ -8,10 +8,9 @@ The 1.0 software feature set is defined by [README.md](README.md). This
 backlog does not mean the existing mapper is incomplete: it separates missing
 1.0 acceptance evidence from optional post-1.0 extensions.
 
-No DualSense implementation work is tracked here. The existing native
-PlayStation trigger-state accessor is only an optional input source consumed
-by Steam's `0x83` grip-tone adapter; it is not a request to change the
-DualSense backend.
+Steam's `0x83` grip-tone adapter consumes only generic GameInput L2/R2 rumble
+channels. It has no dependency on the PlayStation trigger-state accessor or
+DualSense-specific trigger programs.
 
 ## 1.0 acceptance evidence still to collect
 
@@ -69,9 +68,9 @@ grips.
 - [ ] Check interaction with general rumble and trackpad effects.
 
 **Needed:** a supported Steam device on each transport, an independent
-left/right L2/R2 stimulus, report capture and physical observation. The
-native PlayStation vibration mode `0x26` translation already has source-level
-coverage; testing that producer is not a DualSense roadmap item.
+left/right generic GameInput L2/R2 stimulus, report capture and physical
+observation. No controller-specific trigger producer is required for this
+acceptance test.
 
 ### E. Release verification
 
@@ -92,8 +91,8 @@ implementation as Steam Controller 1.0.
 
 ### 1. Per-device trigger haptic routing — optional
 
-At present, the resolved left/right trigger levels are shared state and are
-sent to every eligible Steam Controller with trigger haptics enabled.
+At present, the generic GameInput left/right trigger levels are shared state
+and are sent to every eligible Steam Controller with trigger haptics enabled.
 
 To support independent simultaneous controllers:
 
