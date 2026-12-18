@@ -34,6 +34,8 @@ From the repository root in PowerShell:
 npm install --global pnpm@11.21.0
 choco install nsis --yes --no-progress
 
+# The helper uses RUNNER_TEMP; use the local Windows temp directory outside Actions.
+$env:RUNNER_TEMP = $env:TEMP
 $dxc = & .\scripts\ci-dxc.ps1
 if ($LASTEXITCODE -ne 0) { throw 'DXC installation failed.' }
 $env:DXC = $dxc
