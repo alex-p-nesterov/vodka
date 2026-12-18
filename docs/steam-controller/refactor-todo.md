@@ -22,10 +22,12 @@ Implementation note: SDL 3.4.20 remains the only version accepted for the curren
 
 ## P2 — HID haptics safety and validation
 
-- [ ] Keep the known/default 0x82 command report as the production path until other report formats are verified on hardware.
-- [ ] Put experimental 0x81, 0x83, 0x84 and 0x85 report formats behind an explicit developer/experimental switch, or remove them from production configuration.
+- [x] Keep the known/default 0x82 command report as the production path until other report formats are verified on hardware.
+- [x] Gate experimental 0x81, 0x83, 0x84 and 0x85 report formats behind `LARP_STEAM_HAPTICS_EXPERIMENTAL=1`; `LARP_STEAM_HAPTIC_REPORT` alone cannot select them.
 - [ ] Test absent HIDAPI exports, failed open/write, short writes, retry and recovery.
 - [ ] Record physical actuator behavior and the exact device/firmware/transport used.
+
+Implementation note: experimental reports still require the separate `LARP_STEAM_HAPTICS=1` opt-in. The experimental switch only chooses the report encoder; it does not enable haptics by itself.
 
 ## P2 — Lifecycle and recovery tests
 
