@@ -1,0 +1,47 @@
+# Steam Controller refactor TODO
+
+Scope: harden the Steam Controller (Triton) integration on branch `0.7.7/steamcontroller/refactor`.
+This checklist tracks source-level work separately from hardware validation. Do not treat CI as proof of physical-device behavior.
+
+## P1 — SDL compatibility boundary
+
+- [x] Do not reject SDL startup solely because its version is not exactly 3.4.20.
+- [x] Keep ordinary SDL gamepad enumeration, buttons, axes and rumble available on other SDL versions.
+- [x] Gate only the Triton-specific mapper, sensor/touchpad interpretation and raw HID haptics on the exact supported SDL version.
+- [x] Emit a diagnostic when a Steam Controller is detected but its extended path is disabled by the SDL version.
+- [x] Add unit coverage for the supported-version gate and for ordinary SDL mapping when the Steam extension is unavailable.
+- [ ] Run the Windows HLE test/check workflow against this branch and verify no warnings or regressions.
+
+Implementation note: SDL 3.4.20 remains the only version accepted for the current Triton-specific mapping. A different version is not assumed compatible with the extended Steam path; it is simply no longer allowed to disable the general SDL backend.
+
+## P2 — SDL event ownership and isolation
+
+- [ ] Audit process-wide SDL event enablement and queue ownership.
+- [ ] Avoid changing event state that can interfere with other SDL consumers in the same process.
+- [ ] Add a regression test or an isolated integration test for event ownership where feasible.
+
+## P2 — HID haptics safety and validation
+
+- [ ] Keep the known/default 0x82 command report as the production path until other report formats are verified on hardware.
+- [ ] Put experimental 0x81, 0x83, 0x84 and 0x85 report formats behind an explicit developer/experimental switch, or remove them from production configuration.
+- [ ] Test absent HIDAPI exports, failed open/write, short writes, retry and recovery.
+- [ ] Record physical actuator behavior and the exact device/firmware/transport used.
+
+## P2 — Lifecycle and recovery tests
+
+- [ ] Cover SDL gamepad open/close and reconnect lifecycle.
+- [ ] Cover HID handle close/reopen and failures without losing ordinary controller input.
+- [ ] Cover sensor disable/re-enable after stalled or regressing timestamps.
+- [ ] Cover touchpad read grace, release and full gamepad reopen behavior.
+- [ ] Verify ordinary SDL devices remain unaffected when Steam-specific features are disabled.
+
+## P3 — Cleanup and documentation
+
+- [ ] Normalize formatting in `haptics.rs`, especially `set_live_mode`.
+- [ ] Keep hardware-reported results clearly separated from automated CI evidence.
+- [ ] Record exact source SHA, SDL runtime version and SDL3.dll SHA-256 for future artifact-based hardware sessions.
+
+## Upstream boundary
+
+- [ ] Do not create or update an upstream PR without explicit approval.
+- [ ] Do not push this branch or its commits to `skuza-oss/vodka`.
