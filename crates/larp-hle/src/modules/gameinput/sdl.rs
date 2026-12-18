@@ -1063,11 +1063,25 @@ impl Thread<'_> {
             return;
         };
         for slot in 0..PADS {
-            let Some(pad) = &self.pads[slot] else {
+            let Some(pad) = self.pads[slot].as_ref() else {
                 continue;
             };
+            let id = pad.id;
+            if pad.gamepad.is_null() {
+                if !listed.contains(&id) {
+                    tracing::info!(slot, "host pads: disconnected while recovering: {}", pad.name);
+                    let pad = self.pads[slot].take().expect("checked above");
+                    if let Some(handle) = pad.haptics {
+                        self.api.close_haptics(handle);
+                    }
+                    lock(&self.shared.pads)[slot] = None;
+                } else if Instant::now() >= pad.touchpad_reopen_after {
+                    self.reopen_steam_gamepad(slot);
+                }
+                continue;
+            }
             // SAFETY: an open gamepad.
-            if listed.contains(&pad.id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) } {
+            if listed.contains(&id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) } {
                 continue;
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
@@ -1075,8 +1089,10 @@ impl Thread<'_> {
             if let Some(handle) = pad.haptics {
                 self.api.close_haptics(handle);
             }
-            // SAFETY: an open gamepad, closed once.
-            unsafe { (self.api.close_gamepad)(pad.gamepad) };
+            // SAFETY: the non-null gamepad handle is open and closed once.
+            if !pad.gamepad.is_null() {
+                unsafe { (self.api.close_gamepad)(pad.gamepad) };
+            }
             lock(&self.shared.pads)[slot] = None;
         }
         self.refused.retain(|id| listed.contains(id));
@@ -1194,6 +1210,9 @@ impl Thread<'_> {
             let Some(pad) = pad else {
                 continue;
             };
+            if pad.gamepad.is_null() {
+                continue;
+            }
             let steam_left_mapper_enabled = pad.steam.as_ref()
                 .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
             let raw = Raw::read(&self.api, pad.gamepad, steam_left_mapper_enabled);
@@ -1365,16 +1384,37 @@ impl Thread<'_> {
         }
     }
 
-    /// Reopens one Steam gamepad after sustained touchpad read failures. Open
-    /// the replacement first; if that fails, keep the current handle and retry
-    /// later. Reinitialize its sensor state and mapper baselines on success.
+    /// Fully closes and reopens one Steam gamepad after sustained touchpad
+    /// read failures. SDL_OpenGamepad returns the already-open object with an
+    /// incremented reference count, so closing the old handle first is required
+    /// to create a fresh SDL gamepad/joystick instance.
     fn reopen_steam_gamepad(&mut self, slot: usize) {
         let now = Instant::now();
         let Some(pad) = self.pads[slot].as_mut() else {
             return;
         };
         let id = pad.id;
-        // SAFETY: this is a currently listed joystick ID, opened on SDL's owner thread.
+
+        if let Some(handle) = pad.haptics.take() {
+            self.api.close_haptics(handle);
+        }
+        if let Some((request, _)) = pad.rumble {
+            let (low, high) = request.speeds();
+            if low != 0 || high != 0 {
+                // SAFETY: the existing gamepad is open on this SDL thread.
+                if !pad.gamepad.is_null() {
+                    unsafe { (self.api.rumble_gamepad)(pad.gamepad, 0, 0, 0) };
+                }
+            }
+        }
+        let old = std::mem::replace(&mut pad.gamepad, std::ptr::null_mut());
+        if !old.is_null() {
+            // SAFETY: this is the open handle being intentionally released before reopening.
+            unsafe { (self.api.close_gamepad)(old) };
+        }
+        lock(&self.shared.pads)[slot] = None;
+
+        // SAFETY: this is the still-listed joystick ID, opened on SDL's owner thread.
         let replacement = unsafe { (self.api.open_gamepad)(id) };
         if replacement.is_null() {
             pad.touchpad_reopen_after = now + TOUCHPAD_REOPEN_BACKOFF;
@@ -1382,14 +1422,11 @@ impl Thread<'_> {
                 slot,
                 id,
                 error = %self.api.error(),
-                "Steam Controller SDL gamepad reopen failed; keeping the existing handle"
+                "Steam Controller SDL gamepad reopen failed; retrying after backoff"
             );
             return;
         }
-
-        let old = std::mem::replace(&mut pad.gamepad, replacement);
-        // SAFETY: the previous handle is no longer used after replacement.
-        unsafe { (self.api.close_gamepad)(old) };
+        pad.gamepad = replacement;
 
         let steam_left_mapper_enabled = pad.steam.as_ref()
             .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
@@ -1415,13 +1452,18 @@ impl Thread<'_> {
             };
         }
 
-        if let Some(handle) = pad.haptics.take() {
-            self.api.close_haptics(handle);
-        }
         pad.haptics = pad.steam.as_ref()
             .filter(|steam| steam.settings.haptics_enabled())
             .and_then(|_| self.api.open_haptics(id));
+        if pad.steam.as_ref().is_some_and(|steam| steam.settings.haptics_enabled())
+            && pad.haptics.is_none()
+        {
+            tracing::warn!(slot, "Steam Controller trackpad haptics could not reopen after input handle recovery");
+        }
         pad.haptics_write_warned = false;
+        pad.rumble = pad.rumble.map(|(request, _)| {
+            (request, now.checked_sub(RUMBLE_RESEND).unwrap_or(now))
+        });
 
         let state = pad.state;
         let down = if pad.steam.is_some() { state_down(state) } else { pad.raw.down() };
@@ -1434,7 +1476,7 @@ impl Thread<'_> {
             changes: self.changes[slot],
             is_playstation,
         });
-        tracing::warn!(slot, id, "Steam Controller SDL gamepad handle reopened after sustained touchpad read failures");
+        tracing::warn!(slot, id, "Steam Controller SDL gamepad was fully reopened after sustained touchpad read failures");
     }
 
     /// Sends the speeds the title asked for, and again those held (a request
@@ -1445,6 +1487,9 @@ impl Thread<'_> {
             let Some(pad) = pad else {
                 continue;
             };
+            if pad.gamepad.is_null() {
+                continue;
+            }
             let held = pad
                 .rumble
                 .filter(|(request, sent)| {
@@ -1488,7 +1533,9 @@ impl Thread<'_> {
                 self.api.close_haptics(handle);
             }
             // SAFETY: an open gamepad, closed once.
-            unsafe { (self.api.close_gamepad)(pad.gamepad) };
+            if !pad.gamepad.is_null() {
+                unsafe { (self.api.close_gamepad)(pad.gamepad) };
+            }
         }
         // SAFETY: SDL's call, on the thread that started it.
         unsafe { (self.api.quit)() };
