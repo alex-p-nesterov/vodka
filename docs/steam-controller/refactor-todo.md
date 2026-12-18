@@ -10,7 +10,7 @@ This checklist tracks source-level work separately from hardware validation. Do 
 - [x] Gate only the Triton-specific mapper, sensor/touchpad interpretation and raw HID haptics on the exact supported SDL version.
 - [x] Emit a diagnostic when a Steam Controller is detected but its extended path is disabled by the SDL version.
 - [x] Add unit coverage for the supported-version gate and for ordinary SDL mapping when the Steam extension is unavailable.
-- [ ] Run the Windows HLE test/check workflow against this branch and verify no warnings or regressions.
+- [x] Run the Windows HLE test/check workflow against this branch and verify no warnings or regressions (run #125: 344 passed; full checks passed).
 
 Implementation note: SDL 3.4.20 remains the only version accepted for the current Triton-specific mapping. A different version is not assumed compatible with the extended Steam path; it is simply no longer allowed to disable the general SDL backend.
 
@@ -44,7 +44,7 @@ Implementation note: experimental reports still require the separate `LARP_STEAM
 
 ## P3 — Cleanup and documentation
 
-- [ ] Normalize formatting in `haptics.rs`, especially `set_live_mode`.
+- [x] Normalize formatting in `haptics.rs`, especially `set_live_mode`.
 - [ ] Keep hardware-reported results clearly separated from automated CI evidence.
 - [ ] Record exact source SHA, SDL runtime version and SDL3.dll SHA-256 for future artifact-based hardware sessions.
 
