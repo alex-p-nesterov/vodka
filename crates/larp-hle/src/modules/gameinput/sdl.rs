@@ -1644,6 +1644,38 @@ mod tests {
     }
 
     #[test]
+    fn sensor_event_watch_captures_samples_without_filtering_events() {
+        *sensor_event_samples()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = [None; PADS];
+
+        let mut event = SdlEvent {
+            sensor: sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 2.0, 3.0]),
+        };
+        // SDL_AddEventWatch ignores the callback's return value; returning
+        // true also documents that this observer never vetoes the event.
+        assert!(unsafe {
+            sensor_event_watch(std::ptr::null_mut(), &mut event)
+        });
+
+        let samples = take_sensor_samples();
+        assert_eq!(
+            samples.iter().flatten().find(|sample| sample.which == 17).and_then(|sample| sample.gyro),
+            Some(([1.0, 2.0, 3.0], 100))
+        );
+
+        let mut unrelated = SdlEvent {
+            sensor: sensor_event(17, SDL_SENSOR_GYRO, 110, [4.0, 5.0, 6.0]),
+        };
+        // Non-sensor events are ignored by the watch's type guard.
+        unsafe { unrelated.sensor._type = 0x100 };
+        assert!(unsafe {
+            sensor_event_watch(std::ptr::null_mut(), &mut unrelated)
+        });
+        assert!(take_sensor_samples().iter().all(Option::is_none));
+    }
+
+    #[test]
     fn triton_grip_touch_mapping_keeps_left_and_right_sides_distinct() {
         assert_eq!(SDL_GAMEPAD_BUTTON_LEFT_GRIP_TOUCH, SDL_GAMEPAD_BUTTON_MISC5);
         assert_eq!(SDL_GAMEPAD_BUTTON_RIGHT_GRIP_TOUCH, SDL_GAMEPAD_BUTTON_MISC6);
