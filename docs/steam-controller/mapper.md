@@ -44,7 +44,7 @@ Open **Settings → Controller → Steam Controller (2026)**.
 | Grip Rumble | Ordinary SDL low/high rumble gate | On |
 | Grip Rumble Intensity | Ordinary low/high scale | 100% |
 
-Trackpad haptics default off. Grip Rumble is separate; it only becomes effective through the Steam mapper's SDL rumble branch. It does not enable trigger rumble, adaptive triggers or trackpad effects.
+Trackpad haptics default off. Grip Rumble is separate; it only becomes effective through the Steam mapper's SDL rumble branch.
 
 Configuration is projected to `LARP_*` environment variables by the launcher before process startup. The SDL thread parses its `steam::Settings` once during startup; newly changed values take effect on the next game launch.
 
@@ -72,10 +72,10 @@ The mapper reads six standard axes in this order:
 | 1 | Left stick Y | -1..1; Y inverted so up is positive |
 | 2 | Right stick X | -1..1 |
 | 3 | Right stick Y | -1..1; Y inverted so up is positive |
-| 4 | Left trigger | 0..1 |
-| 5 | Right trigger | 0..1 |
+| 4 | Additional analog input A | 0..1 |
+| 5 | Additional analog input B | 0..1 |
 
-Conversion is `raw / 32767`, clamped to the relevant range. The analog trigger axes remain ordinary gamepad inputs. They are not consumed as GameInput trigger rumble in RC.
+Conversion is `raw / 32767`, clamped to the relevant range. The two additional analog axes remain part of the ordinary gamepad state.
 
 ### Physical buttons and capacitive contacts
 
@@ -158,7 +158,7 @@ Multiple paddles are processed in one mapper update. Button assignments are merg
 
 The mapper can generate two classes of trackpad event: physical left-pad click/release, and sparse right-pad movement tick. It does not vibrate on left-pad movement or D-pad sector changes. See [haptics.md](haptics.md) for report encoding and intensity.
 
-The ordinary GameInput rumble path remains separate. It supplies low/high channels to SDL, gated/scaled by Grip Rumble. **No L2/R2 trigger-rumble emulation to grips or trackpads is present in RC.**
+The ordinary GameInput rumble path remains separate from discrete trackpad haptics. It supplies low/high channels to SDL, gated and scaled by Grip Rumble.
 
 ## 11. Troubleshooting
 
@@ -168,7 +168,6 @@ The ordinary GameInput rumble path remains separate. It supplies low/high channe
 - **No trackpad effects:** enable both the mapper and Trackpad Haptics, reconnect/relaunch, and inspect raw-HID handle/write warnings.
 - **No general rumble:** check Grip Rumble and its intensity separately from Trackpad Haptics; the host/transport may refuse SDL rumble.
 - **Duplicate or remapped input:** disable Steam Input for VODKA in Steam's per-game settings and reconnect the controller.
-- **Unexpected lack of trigger vibration:** this is intentional in RC; the GameInput L2/R2-to-grip/trackpad prototype exists only on the separate feature branch.
 
 ## 12. Verification boundary
 
