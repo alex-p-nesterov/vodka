@@ -47,7 +47,7 @@ Only `SDL_EVENT_GAMEPAD_SENSOR_UPDATE` is enabled for the mapper's sensor path. 
 - sensor is gyro or accelerometer;
 - timestamp is nonzero;
 - all three values are finite;
-- timestamp is newer than the stored sample for that device/sensor.
+- samples are retained in SDL event arrival order; sensor timestamps are validated by the mapper, not used to reorder or discard queue entries.
 
 The adapter keeps the last-arriving valid sample per SDL joystick ID and sensor; it does not sort the event queue by sensor timestamp because a device/driver clock may reset. The gyro mapper validates timestamp progression, skips intervals below 3.5 ms, and re-baselines on gaps over 35 ms or timestamp regression. A separate watchdog re-enables the gyro after 750 ms without timestamp progress, retrying no more often than every 3 seconds. Sensor enablement is best effort and depends on both device capability and the return value of `SDL_SetGamepadSensorEnabled`.
 
