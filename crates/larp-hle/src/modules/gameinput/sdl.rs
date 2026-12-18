@@ -1189,6 +1189,7 @@ impl Thread<'_> {
         });
         let sensor_samples = if read_sensors { self.api.sensor_samples() } else { [None; PADS] };
         let mut changed = [None; PADS];
+        let mut reopen_touchpads = [false; PADS];
         for (slot, pad) in self.pads.iter_mut().enumerate() {
             let Some(pad) = pad else {
                 continue;
@@ -1279,6 +1280,13 @@ impl Thread<'_> {
                     tracing::info!(slot, side = "right", "Steam Controller touchpad reads resumed");
                 }
 
+                if now >= pad.touchpad_reopen_after
+                    && pad.touchpads.iter().any(|touchpad| touchpad.should_reopen(now))
+                {
+                    reopen_touchpads[slot] = true;
+                    pad.touchpad_reopen_after = now + TOUCHPAD_REOPEN_BACKOFF;
+                }
+
                 let input = self.api.steam_input(
                     pad.gamepad,
                     left_update.touch,
@@ -1348,6 +1356,85 @@ impl Thread<'_> {
                 }
             }
         }
+        // Reopen outside the read loop so the SDL gamepad handle can be
+        // replaced without invalidating the current mutable pad borrow.
+        for (slot, reopen) in reopen_touchpads.into_iter().enumerate() {
+            if reopen {
+                self.reopen_steam_gamepad(slot);
+            }
+        }
+    }
+
+    /// Reopens one Steam gamepad after sustained touchpad read failures. Open
+    /// the replacement first; if that fails, keep the current handle and retry
+    /// later. Reinitialize its sensor state and mapper baselines on success.
+    fn reopen_steam_gamepad(&mut self, slot: usize) {
+        let now = Instant::now();
+        let Some(pad) = self.pads[slot].as_mut() else {
+            return;
+        };
+        let id = pad.id;
+        // SAFETY: this is a currently listed joystick ID, opened on SDL's owner thread.
+        let replacement = unsafe { (self.api.open_gamepad)(id) };
+        if replacement.is_null() {
+            pad.touchpad_reopen_after = now + TOUCHPAD_REOPEN_BACKOFF;
+            tracing::warn!(
+                slot,
+                id,
+                error = %self.api.error(),
+                "Steam Controller SDL gamepad reopen failed; keeping the existing handle"
+            );
+            return;
+        }
+
+        let old = std::mem::replace(&mut pad.gamepad, replacement);
+        // SAFETY: the previous handle is no longer used after replacement.
+        unsafe { (self.api.close_gamepad)(old) };
+
+        let steam_left_mapper_enabled = pad.steam.as_ref()
+            .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
+        pad.raw = Raw::read(&self.api, pad.gamepad, steam_left_mapper_enabled);
+        pad.state = pad.raw.state();
+        pad.touchpads = [TouchpadState::default(), TouchpadState::default()];
+        pad.touchpad_reopen_after = now + TOUCHPAD_REOPEN_BACKOFF;
+
+        if let Some(steam) = &mut pad.steam {
+            steam.processor = super::steam::Processor::default();
+
+            let has_gyro = steam.gyro_requested
+                && unsafe { (self.api.gamepad_has_sensor)(pad.gamepad, SDL_SENSOR_GYRO) };
+            steam.gyro_enabled = has_gyro && unsafe {
+                (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, true)
+            };
+            steam.gyro_watchdog = SensorWatchdog::new(now);
+
+            let has_accelerometer = steam.accelerometer_requested
+                && unsafe { (self.api.gamepad_has_sensor)(pad.gamepad, SDL_SENSOR_ACCEL) };
+            steam.accelerometer_enabled = has_accelerometer && unsafe {
+                (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_ACCEL, true)
+            };
+        }
+
+        if let Some(handle) = pad.haptics.take() {
+            self.api.close_haptics(handle);
+        }
+        pad.haptics = pad.steam.as_ref()
+            .filter(|steam| steam.settings.haptics_enabled())
+            .and_then(|_| self.api.open_haptics(id));
+        pad.haptics_write_warned = false;
+
+        let state = pad.state;
+        let down = if pad.steam.is_some() { state_down(state) } else { pad.raw.down() };
+        let is_playstation = is_playstation_name(&pad.name);
+        self.changes[slot] = self.changes[slot].wrapping_add(1);
+        lock(&self.shared.pads)[slot] = Some(Snapshot {
+            id,
+            state,
+            down,
+            changes: self.changes[slot],
+            is_playstation,
+        });
+        tracing::warn!(slot, id, "Steam Controller SDL gamepad handle reopened after sustained touchpad read failures");
     }
 
     /// Sends the speeds the title asked for, and again those held (a request
