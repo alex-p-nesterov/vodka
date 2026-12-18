@@ -219,7 +219,6 @@ pub fn stop_playstation_rumble() -> bool {
 /// Releases DualSense adaptive triggers, stops rumble on PlayStation pads and
 /// stops USB PadHaptics. Safe from any exit path, more than once.
 pub fn shutdown() {
-    steam::clear_trigger_rumble_levels();
     #[cfg(windows)]
     {
         haptics::stop();
@@ -1581,11 +1580,10 @@ impl Device {
             id,
             root_id: id,
             supported_input: kind(index),
-            // Low/high and the independent trigger channels. The latter are
-            // advertised when either the PlayStation hooks or the opt-in Steam
-            // Controller grip-side haptic route can consume them.
+            // Independent trigger-rumble channels are advertised only when
+            // the native PlayStation trigger hooks can consume them.
             rumble_motors: if index == PAD {
-                if playstation::hooks_enabled() || steam::trigger_haptics_requested() { 0xF } else { 0x3 }
+                if playstation::hooks_enabled() { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -2508,8 +2506,7 @@ extern "system" fn device_status(this: *const Device) -> u32 {
     }
 }
 // GameInput's four rumble channels expose low/high and independent L2/R2.
-// Advertise trigger channels when the PlayStation route or the opt-in Steam
-// Controller grip-side emulation can consume them.
+// The L2/R2 channels are consumed only by the native PlayStation trigger path.
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
@@ -2518,8 +2515,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     }
     let feedback = Feedback::current();
     if !feedback.enabled() {
-        steam::clear_trigger_rumble_levels();
-        return;
+            return;
     }
     let [low, high, left_trigger, right_trigger] = if params.is_null() {
         [0.0; 4]
@@ -2527,10 +2523,7 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
-    // Capture the separate L2/R2 channels regardless of whether a Sony pad
-    // is connected. PlayStation HID and the optional Triton haptic route each
-    // consume the same game-provided levels independently.
-    steam::set_trigger_rumble_levels(left_trigger, right_trigger);
+    // PlayStation HID consumes the separate L2/R2 channels when enabled.
     if playstation::enabled() {
         playstation::set_levels(feedback, left_trigger, right_trigger);
     }
