@@ -27,8 +27,9 @@ const HAPTIC_INTENSITY_NEUTRAL_PERCENT: i16 = 50;
 const SLIDE_HAPTIC_INTERVAL_TICKS: u64 = 16;
 /// Experimental HID output remains opt-in until validated on physical USB/Puck hardware.
 const HAPTICS_ENABLED_BY_DEFAULT: bool = false;
-/// Latest GameInput SetRumble L2/R2 levels. They are independent of whether a
-/// PlayStation controller is currently connected; Triton can consume them too.
+/// Latest controller-agnostic GameInput SetRumble L2/R2 levels. Triton
+/// consumes these scalar channels directly; no physical controller-specific
+/// trigger program is needed.
 static TRIGGER_RUMBLE_LEVELS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 fn normalized_trigger_level(level: f32) -> f32 {
@@ -59,7 +60,7 @@ pub(super) fn enabled() -> bool {
 }
 
 /// The title advertises GameInput's independent L2/R2 rumble channels when
-/// this opt-in route can consume them, even if DualSense hooks are disabled.
+/// this opt-in Triton grip-tone route can consume them.
 pub(super) fn trigger_haptics_requested() -> bool {
     enabled() && env_bool("LARP_STEAM_TRIGGER_HAPTICS", false)
 }
@@ -219,8 +220,8 @@ impl Settings {
         self.enabled && self.shake_action != PaddleAction::None
     }
 
-    /// GameInput's independent L2/R2 rumble channels become local grip-side tones.
-    /// This is a haptic emulation, not adaptive-trigger resistance.
+    /// Generic GameInput L2/R2 rumble channels become local grip-side tones.
+    /// This is haptic emulation, not adaptive-trigger resistance.
     pub fn trigger_haptics_enabled(&self) -> bool {
         self.enabled && self.trigger_haptics_enabled
     }
