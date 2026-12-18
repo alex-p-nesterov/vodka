@@ -49,10 +49,31 @@ enum LeftAlgorithm {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum HapticReportKind { Command, Pulse, LfoTone, LogSweep, Script }
+pub(super) enum HapticReportKind {
+    Command,
+    Pulse,
+    LfoTone,
+    LogSweep,
+    Script,
+}
+
 impl HapticReportKind {
     fn from_env() -> Self {
-        match env_string("LARP_STEAM_HAPTIC_REPORT").as_deref().map(str::trim) {
+        Self::parse(
+            env_string("LARP_STEAM_HAPTIC_REPORT").as_deref(),
+            env_bool("LARP_STEAM_HAPTICS_EXPERIMENTAL", false),
+        )
+    }
+
+    fn parse(value: Option<&str>, experimental_enabled: bool) -> Self {
+        // Non-default report encoders are not hardware-verified. Keep them
+        // unreachable from ordinary configuration unless the developer
+        // explicitly opts into experimental HID output.
+        if !experimental_enabled {
+            return Self::Command;
+        }
+
+        match value.map(str::trim) {
             Some("pulse") => Self::Pulse,
             Some("tone") => Self::LfoTone,
             Some("sweep") => Self::LogSweep,
@@ -697,6 +718,41 @@ mod tests {
             haptic_script_id: 3,
             paddles: [PaddleAction::None; 4],
         }
+    }
+
+    #[test]
+    fn experimental_haptic_reports_require_an_explicit_developer_switch() {
+        for value in [Some("pulse"), Some("tone"), Some("sweep"), Some("script")] {
+            assert_eq!(
+                HapticReportKind::parse(value, false),
+                HapticReportKind::Command
+            );
+        }
+
+        assert_eq!(
+            HapticReportKind::parse(Some("pulse"), true),
+            HapticReportKind::Pulse
+        );
+        assert_eq!(
+            HapticReportKind::parse(Some("tone"), true),
+            HapticReportKind::LfoTone
+        );
+        assert_eq!(
+            HapticReportKind::parse(Some("sweep"), true),
+            HapticReportKind::LogSweep
+        );
+        assert_eq!(
+            HapticReportKind::parse(Some("script"), true),
+            HapticReportKind::Script
+        );
+        assert_eq!(
+            HapticReportKind::parse(Some("unknown"), true),
+            HapticReportKind::Command
+        );
+        assert_eq!(
+            HapticReportKind::parse(None, true),
+            HapticReportKind::Command
+        );
     }
 
     fn input_at(angle: f32, click: bool) -> Input {
