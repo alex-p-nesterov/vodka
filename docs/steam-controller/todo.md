@@ -1,9 +1,8 @@
-# Steam Controller — RC validation and follow-up work
+# Steam Controller — RC validation checklist
 
-**Branch:** `release-candidate/steamcontroller`  
-**Scope:** validation still needed for the code currently in this branch.
+**Branch:** `release-candidate/steamcontroller`
 
-This backlog tracks validation of the implemented RC input mapper, general low/high rumble, discrete trackpad effects and shared GameInput integration.
+This checklist covers verification of the features implemented in RC: input mapping, general low/high rumble, discrete trackpad effects and integration with the common GameInput controller wrapper.
 
 ## 1. Physical input acceptance
 
@@ -13,10 +12,10 @@ For each supported transport, record a separate pass/fail result:
 - [ ] Proteus Puck — VID/PID `28DE:1304`.
 - [ ] Nereid receiver — VID/PID `28DE:1305`.
 - [ ] Verify left/right touchpad coordinates and physical left-pad click.
-- [ ] Verify six axes, including analog LT/RT forwarding.
+- [ ] Verify six standard gamepad axes and button mappings.
 - [ ] Verify left/right stick capacitive contact and left/right grip contact.
 - [ ] Verify all four rear paddles.
-- [ ] Verify gyro activation gates, inversion, sample gap handling and camera output.
+- [ ] Verify gyro activation gates, inversion, sample-gap handling and camera output.
 - [ ] Verify accelerometer shake actions when the sensor is available.
 - [ ] Verify disconnect/reconnect clears per-device state and handles.
 
@@ -49,13 +48,12 @@ A successful `SDL_hid_write` result is not physical actuator evidence. Use repor
 
 ## 4. Shared GameInput wrapper regression
 
-- [ ] Verify `DeviceInfo.rumble_motors` is `0x3` when native PlayStation extended-effect hooks are absent.
-- [ ] Verify `0xF` is advertised when native PlayStation extended-effect hooks are active.
-- [ ] Verify Steam Controller settings do not change the common GameInput capability mask.
+- [ ] Verify the GameInput capability mask is `0x3` without native PlayStation extended-effect hooks.
+- [ ] Verify the mask is `0xF` when native PlayStation extended-effect hooks are active.
 - [ ] Verify Auto mode selects one physical rumble target and does not double-send.
 - [ ] Verify departed motor targets are stopped before replacement targets are used.
 - [ ] Verify feedback-strength mute invalidates queued rumble and preserves native PlayStation stop behavior.
-- [ ] Verify native PlayStation haptics behavior remains independent of the Steam SDL path.
+- [ ] Verify native PlayStation haptics remain independent of the Steam SDL path.
 
 ## 5. Software and release verification
 
@@ -66,30 +64,3 @@ A successful `SDL_hid_write` result is not physical actuator evidence. Use repor
 - [ ] Attach the exact commit, toolchain, test commands/results, SDL version/hash, firmware, VID/PID, transport, report bytes and physical observations to the release record.
 
 No claim that the full suite or physical hardware matrix passed is made by this documentation update.
-
-## 6. Optional follow-up work (not RC support)
-
-### Broader transport support
-
-Bluetooth PID `28DE:1303` is not enabled. Adding it requires transport-specific input/output investigation, a separate HID report compatibility review, reconnect/sleep/wake tests and automated coverage. Linux requires a separate loader/packaging, HIDAPI permissions and device-path audit.
-
-### More robust output diagnostics
-
-Current HID failures are intentionally rate-limited. Additional counters for open/write/retry/recovery, last error, device identity and per-report statistics may be added without logging every polling tick. Diagnostics must stay non-blocking and remain owned by the SDL thread.
-
-### SDL runtime upgrades
-
-The supported version remains exactly 3.4.20. A runtime change requires ABI/function signature review, event layout assertions, updated package provenance and SHA-256 pin, full Windows CI and physical regression on all supported transports.
-
-### Further trackpad effects
-
-Any new report family needs a defined user-visible behavior, exact report layout and side table, software tests and hardware acceptance. Do not equate an encoded report with a proven actuator effect.
-
-## 7. Explicit RC non-goals
-
-- **Steam trigger-rumble emulation:** the L2/R2-to-grip and L2/R2-to-trackpad prototype was removed from RC. It is not an RC setting, supported output route or release requirement.
-- **Adaptive trigger resistance:** no trigger force, travel, breakpoint or resistance control is implemented.
-- **Native trigger resistance/weapon reports:** these are not translated into vibration.
-- **PCM streaming (`0x86`/`0x88`):** not implemented in RC.
-- **Universal cross-controller haptics router:** Steam SDL/HIDAPI output and native PlayStation HID/PadHaptics remain independent.
-- **Verified independent grip motors from SDL low/high:** not claimed until physical actuator mapping is recorded.
