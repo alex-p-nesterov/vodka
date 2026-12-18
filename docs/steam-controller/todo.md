@@ -33,13 +33,13 @@ The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA co
 
 ### B. Real-device input matrix
 
-For every transport that will be advertised as supported, record a separate pass/fail result:
+For every testable transport that will be advertised as supported, record a separate pass/fail result. Nereid is listed for protocol completeness: it is the receiver built into Steam Machine (Linux). No Steam Machine is available for this project, so a physical Nereid test cannot currently be performed; this is an unavailable test environment, not a test failure.
 
 | Device / transport | VID:PID | Result |
 |---|---|---|
 | Steam Controller over USB | 28DE:1302 | [ ] |
 | Proteus Puck receiver | 28DE:1304 | [x] User-reported end-to-end functional pass |
-| Nereid receiver | 28DE:1305 | [ ] |
+| Nereid receiver (Steam Machine, Linux) | 28DE:1305 | Not testable — no Steam Machine available |
 
 For each tested transport:
 
@@ -94,4 +94,4 @@ For each hardware result, record:
 
 ## 4. Release decision
 
-The current user report establishes that all implemented Steam Controller functions work through the Proteus Puck receiver. It does not establish USB or Nereid hardware support, nor does it close automated checks, haptic stop/failure cases, shared-controller regressions or the packaged-artifact smoke test. Keep transport claims limited to the Puck until the other transports have independent results.
+The current user report establishes that all implemented Steam Controller functions work through the Proteus Puck receiver. It does not establish USB hardware support, nor does it close automated checks, haptic stop/failure cases, shared-controller regressions or the packaged-artifact smoke test. Nereid is the Steam Machine Linux receiver; no Steam Machine is available for testing, so that transport remains unverified and cannot currently be tested. Keep hardware claims limited to the Puck.

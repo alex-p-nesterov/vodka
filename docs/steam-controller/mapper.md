@@ -6,7 +6,7 @@
 
 The Steam mapper is a translator inside VODKA's existing SDL gamepad source. It converts the supported controller's SDL buttons, axes, touchpads and sensors into the existing GameInput pad state, camera-look deltas and optional discrete trackpad haptic events. It does not create a second gamepad-input backend.
 
-**Manual status:** the user confirms that all implemented controller functions work through the Proteus Puck receiver (28DE:1304), including ordinary controls, both touchpads, gyro, all configured rear-paddle actions, general rumble and trackpad haptics. This result is specific to Puck; USB and Nereid remain separate unverified transports. Firmware, SDL DLL hash and exact build identity were not supplied.
+**Manual status:** the user confirms that all implemented controller functions work through the Proteus Puck receiver (28DE:1304), including ordinary controls, both touchpads, gyro, all configured rear-paddle actions, general rumble and trackpad haptics. This result is specific to Puck; USB remains a separate unverified transport. Nereid (28DE:1305) is the receiver built into Steam Machine (Linux); no Steam Machine is available for this project's testing, so that path cannot currently be tested and remains unverified. Firmware, SDL DLL hash and exact build identity were not supplied.
 
 ## 1. Compatibility and requirements
 
@@ -16,7 +16,7 @@ VODKA matches hardware identifiers, not a controller display name:
 |---|---|---|
 | `0x28DE` | `0x1302` | USB controller |
 | `0x28DE` | `0x1304` | Proteus Puck receiver |
-| `0x28DE` | `0x1305` | Nereid receiver |
+| `0x28DE` | `0x1305` | Nereid receiver (Steam Machine; Linux) |
 
 Native Steam Controller Bluetooth PID `0x1303` is not enabled. Linux support is not claimed. Ordinary Bluetooth XInput-compatible pads are unaffected.
 
@@ -164,7 +164,7 @@ The ordinary GameInput rumble path remains separate from discrete trackpad hapti
 
 ## 11. Troubleshooting
 
-- **No Steam mapper activation:** verify the VID/PID is one of the three supported pairs and check the log; the display name is not the match key.
+- **No Steam mapper activation:** verify the VID/PID is one of the three matched pairs and check the log; the display name is not the match key. Nereid (28DE:1305) belongs to Steam Machine (Linux), which is not available for hardware testing in this project.
 - **SDL startup fails:** verify `SDL3.dll` is in the executable directory or the directory named by `LARP_SDL_PATH`, and that its reported version is exactly 3.4.20.
 - **No touchpad/sensor input:** confirm the transport and SDL runtime; check logs for sensor availability. Sensor failure should not disable ordinary buttons/axes.
 - **No trackpad effects:** enable both the mapper and Trackpad Haptics, reconnect/relaunch, and inspect raw-HID handle/write warnings.
@@ -175,6 +175,6 @@ The ordinary GameInput rumble path remains separate from discrete trackpad hapti
 
 The user-reported Puck test confirms the complete implemented feature set is available in an actual running setup. The source also contains focused tests for D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection and bounded sensor-event handling; the existence of those tests is not itself a passing CI result.
 
-The Puck result covers the user's reported working configuration. Remaining validation is about recording the exact firmware, SDL DLL hash and VODKA build, exercising edge cases (sensor loss, reconnect, simultaneous paddle actions and fallback View mapping), and independently testing USB and Nereid before advertising those transports as hardware-verified. The full software and packaging gate is in [todo.md](todo.md).
+The Puck result covers the user's reported working configuration. Remaining validation is about recording the exact firmware, SDL DLL hash and VODKA build, exercising edge cases (sensor loss, reconnect, simultaneous paddle actions and fallback View mapping), and independently testing USB. Nereid is the Steam Machine Linux receiver; because no Steam Machine is available for testing, that transport cannot currently be hardware-validated and must remain unverified. The full software and packaging gate is in [todo.md](todo.md).
 
 For the full source trace see [implementation.md](implementation.md); for device and API call details see [protocol.md](protocol.md).

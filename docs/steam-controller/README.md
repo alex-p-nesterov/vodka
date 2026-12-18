@@ -3,7 +3,7 @@
 **Branch:** release-candidate/steamcontroller  
 **Status:** end-to-end Steam Controller functionality is user-confirmed working through the Proteus Puck receiver on Windows x64.
 
-This documentation covers the Steam Controller input mapper and output paths implemented in this RC branch. The user has confirmed that the controller starts and works through the Proteus Puck receiver, with all implemented functions available: ordinary controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. This is a Puck-specific manual result; it does not establish USB-controller or Nereid-receiver acceptance. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.
+This documentation covers the Steam Controller input mapper and output paths implemented in this RC branch. The user has confirmed that the controller starts and works through the Proteus Puck receiver, with all implemented functions available: ordinary controls, both touchpads, gyro, rear paddles, general rumble and trackpad haptics. This is a Puck-specific manual result; it does not establish USB-controller or Nereid-receiver acceptance. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux. No Steam Machine is available for this project's testing, so Nereid cannot currently be tested and remains unverified. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.
 
 The supported software envelope is Windows x64, the Triton USB controller / receiver IDs below, and exactly SDL 3.4.20. Native Bluetooth PID 28DE:1303 is not matched.
 
@@ -37,7 +37,7 @@ The supported software envelope is Windows x64, the Triton USB controller / rece
 |---|---|---|
 | 0x28DE | 0x1302 | Steam Controller over USB |
 | 0x28DE | 0x1304 | Proteus Puck receiver |
-| 0x28DE | 0x1305 | Nereid receiver |
+| 0x28DE | 0x1305 | Nereid receiver (Steam Machine; Linux) |
 
 Bluetooth PID 0x1303 is not matched. Linux support is not claimed. SDL is loaded from LARP_SDL_PATH (a directory containing SDL3.dll) or beside the executable and is rejected unless SDL_GetVersion reports exactly 3.4.20. See [runtime.md](runtime.md).
 
@@ -53,7 +53,7 @@ The Puck manual check confirms that haptic functionality is available. Keep the 
 ## Verification status
 
 - **Manual functional check:** all implemented Steam Controller functions are user-confirmed working through the Proteus Puck receiver (VID:PID 28DE:1304) on Windows x64. This includes ordinary controls, both touchpads, gyro, rear paddles, general rumble and discrete trackpad haptics.
-- **Hardware matrix:** Puck is manually confirmed. USB controller (28DE:1302) and Nereid receiver (28DE:1305) have not been independently confirmed by this report. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.
+- **Hardware matrix:** Puck is manually confirmed. USB controller (28DE:1302) has not been independently confirmed by this report. Nereid (28DE:1305) is the Steam Machine receiver (Linux); no Steam Machine is available for this project's testing, so its hardware path cannot currently be validated. Firmware, SDL DLL hash and exact VODKA build identity were not supplied.
 - **Automated checks:** tests exist for mapper math, event selection, gain conversion, report layouts and transport helpers; see the release checklist for outstanding CI evidence.
 - **Packaging:** a Windows release artifact has been built and uploaded. A separate clean-machine test of that extracted artifact is still a distinct acceptance item.
 

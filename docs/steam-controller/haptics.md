@@ -91,7 +91,7 @@ Remaining acceptance work:
 - Exercise trackpad boundaries: initial-contact and stationary-touch silence, movement threshold/cooldown and minimum/maximum intensity.
 - Exercise failure handling: missing HIDAPI export, failed open/write, retry/recovery and continued ordinary input when trackpad output is unavailable.
 - Exercise lifecycle: unplug/reconnect, application exit, source-target handoff and mute must not leave an actuator running.
-- Test USB and Nereid separately before claiming those transports are hardware-verified.
+- Test USB separately before claiming it is hardware-verified. Nereid (28DE:1305) is the receiver built into Steam Machine (Linux); no Steam Machine is available for this project's testing, so that transport cannot currently be physically validated and remains unverified.
 
 Record the exact device/receiver, firmware, transport, VODKA commit, SDL 3.4.20 DLL SHA-256, observed effect and relevant log output. A successful SDL HIDAPI write is not by itself proof of a physical response. Do not infer a left/right physical actuator mapping from the low/high API parameter names.
 
