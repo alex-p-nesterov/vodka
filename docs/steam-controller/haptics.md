@@ -1,123 +1,120 @@
-# Steam Controller (2026 / Triton): haptics and output — 1.0
+# Steam Controller (Triton): haptics and output — RC
 
-**Status snapshot:** 2026-12-17  
-**Release baseline:** `Steam Controller 1.0`  
-**Branch reviewed:** `release-candidate/steamcontroller-3`
+**Branch:** `release-candidate/steamcontroller`  
+**Status:** source implementation documented; physical output acceptance remains unrecorded.
 
-This is the canonical reference for Steam Controller output paths. It
-separates software implementation, protocol assumptions, automated test
-coverage and physical-device evidence. Report layouts described here are
-based partly on community reverse engineering; they are not an official Valve
-application specification.
+This page distinguishes the output paths that exist in RC from features that were removed or are only reverse-engineered possibilities. The Triton report layouts are not an official Valve application specification.
 
-## 1.0 implementation status
+## 1. RC output inventory
 
-| Output | Software implementation | Physical-device evidence |
+| Output path | Producer | Transport | RC status |
+|---|---|---|---|
+| General game rumble | GameInput low/high motor values | SDL `SDL_RumbleGamepad` | Implemented, physical low/high actuator mapping unconfirmed |
+| Discrete left trackpad click/release | Steam mapper physical-click edge | HIDAPI short report (default `0x82`) | Implemented in software, hardware acceptance pending |
+| Sparse right trackpad movement tick | Steam mapper movement detector | HIDAPI short report (default `0x82`) | Implemented in software, hardware acceptance pending |
+| GameInput L2/R2 trigger-rumble emulation | — | — | **Removed from RC** |
+| Adaptive-trigger force/resistance | — | — | Not implemented |
+| Continuous PCM haptics | — | — | Not implemented |
+
+The ordinary analog LT/RT input axes continue to be delivered as gamepad input. That does not make them a haptic-output source.
+
+## 2. General rumble
+
+The title's ordinary GameInput rumble callback publishes low/high motor levels to the common VODKA rumble worker. If the selected host source is SDL and the connected pad is a Steam Controller, the Steam settings apply:
+
+`scaled = round(channel × clamp(GripRumbleIntensity, 0, 200) / 100)`
+
+Both values saturate to the unsigned 16-bit range. **Grip Rumble** off forces both channels to zero. The SDL thread calls `SDL_RumbleGamepad(gamepad, low, high, duration_ms)`; a nonzero request is held for 2000 ms and resent after one second while still active. A zero request sends a stop.
+
+The two SDL channels must not be described as verified independent left/right grip motors. The exact physical actuator mapping remains unconfirmed for USB, Puck and Nereid.
+
+The following controls are independent of trackpad effects:
+
+- **Grip Rumble**: gate for ordinary low/high SDL rumble.
+- **Grip Rumble Intensity**: 0–200% scale, default 100%.
+
+## 3. Discrete trackpad events
+
+The mapper returns typed semantic events. It does not write a report itself.
+
+| Event | Producer | Command | Baseline gain |
+|---|---|---:|---:|
+| Left pad physical click pressed | Click edge while left contact is down | `0x02` | -14 dB |
+| Left pad physical click released | Release edge | `0x02` | -14 dB |
+| Right pad moved past threshold and cooldown | Right-pad slide detector | `0x01` | -3 dB |
+
+No event is generated for initial contact, left-pad movement, D-pad sector changes or stationary right-pad contact. Right-pad slide feedback requires at least 0.006 normalized movement from its current anchor and is rate-limited to one event per 16 mapper updates. Events inside the cooldown are dropped, not queued.
+
+The global **Steam Controller Trackpad Haptics** switch is off by default. Internal side gates `LARP_STEAM_LEFT_HAPTICS=0` and `LARP_STEAM_RIGHT_HAPTICS=0` can disable individual event producers.
+
+### Intensity
+
+**Trackpad Haptic Intensity** is -10% to +100% in 10-point steps. +50% is the neutral point. The mapper converts the deviation from +50% to an amplitude multiplier, converts that multiplier to a rounded dB offset, adds the offset to the event's baseline gain, and clamps to the encoder's accepted range (-23..24 dB).
+
+This control affects discrete trackpad events only. It does not scale general SDL rumble.
+
+## 4. Triton short-report transport
+
+The SDL adapter opens a second HIDAPI handle using the exact joystick path supplied by SDL. SDL retains the normal input gamepad handle; the new handle is used for output writes only. It is optional and its absence does not disable gamepad input.
+
+The default report is `0x82`:
+
+| Byte | Value |
+|---:|---|
+| 0 | Report ID `0x82` |
+| 1 | Trackpad selector: left `0`, right `1` |
+| 2 | Command: tick `1`, click `2` |
+| 3 | Signed gain dB encoded in one byte |
+
+The 0x82 selector is zero-based. Other Triton message families use different side tables; do not copy selectors between report types.
+
+For diagnostics, the mapper can also select alternate encoders for discrete trackpad events:
+
+| Report | Behavior | Side selector |
 |---|---|---|
-| General rumble (`0x80`) | SDL low/high rumble with Steam-specific scaling | Exact physical actuator mapping not recorded |
-| Trackpad effects (`0x82`) | Semantic click/tick events, typed report encoding, optional HIDAPI output and intensity | Not validated on USB/Puck/Nereid |
-| Alternate trackpad report encoders (`0x81`, `0x83`–`0x85`) | Optional pulse, LFO-tone, sweep and script reports | Not validated on USB/Puck/Nereid |
+| `0x81` | Pulse | Right=0, left=1 |
+| `0x83` | LFO tone: tick 190 Hz/45 ms; click 135 Hz/90 ms | Left=0, right=1 |
+| `0x84` | Sweep: tick 150→320 Hz, click 110→260 Hz, 80 ms | Left=0, right=1 |
+| `0x85` | Script ID 1..16 | Left=0, right=1 |
 
-The 1.0 software paths exist, but no physical output acceptance run is
-recorded in this documentation snapshot. Do not infer actuator behavior from
-a passing encoder test or a successful host-side HID/SDL call.
+These are alternate report layouts for left/right trackpad events. Specifically, RC retains trackpad `0x83` with selectors 0/1. This is not the previous grip-side `0x83` implementation, which used grip selectors 3/4 and has been deleted.
 
-## Shared rules and output ownership
+### Failure handling
 
-The regular SDL rumble path and trackpad reports are independent output paths.
-Steam Controller output calls and raw HIDAPI writes remain on the SDL polling
-thread that owns the device handles.
+If SDL lacks the optional HIDAPI exports or cannot open the output handle, trackpad haptics are unavailable and an explanatory warning is logged. Ordinary input and SDL rumble continue. A failed report write is logged once until a later write succeeds; a subsequent eligible event retries the output. The SDL polling thread owns all HIDAPI calls and closes the handle on disconnect/teardown.
 
-Disconnect and teardown must not interrupt ordinary input. The exact physical
-actuator corresponding to a software output lane must be established on
-hardware before claiming independent motor support.
+A positive `SDL_hid_write` result is a host-side transport result only. It is not proof of physical motor response.
 
-## Trackpad haptics
+## 5. What was deliberately removed from RC
 
-Trackpad haptics generate sparse semantic events, not continuous rumble:
+The older experimental trigger-to-grip implementation consumed the generic GameInput `SetRumble` L2/R2 channels and translated them into finite Triton grip tones. That entire Steam route is absent from this branch:
 
-| Input transition | Effect | Baseline gain |
-|---|---|---:|
-| Left-pad physical click pressed | Click | -14 dB |
-| Left-pad physical click released | Click | -14 dB |
-| D-pad sector changes while clicked | None | — |
-| Left analog pad moves | None | — |
-| Right camera pad moves | Sparse tick | Rate-limited |
-| Initial contact without movement | None | — |
-| Stationary finger | None | — |
+- no `steam_trigger_haptics` setting in launcher config;
+- no `LARP_STEAM_TRIGGER_HAPTICS` child environment variable;
+- no atomic L2/R2 scalar state in `steam.rs`;
+- no trigger-channel capability advertisement for Steam in GameInput;
+- no grip-side trigger report encoder or periodic renewer;
+- no trigger rumble mixer for the right trackpad.
 
-The left pad emits haptics only on physical click/release; left-pad movement
-and D-pad sector changes are silent. The right pad emits sparse movement ticks
-during camera control, rate-limited to one per 16 input updates. Movements
-inside the cooldown are discarded, not queued.
+The independent GameInput L2/R2 channels remain available when native PlayStation trigger hooks advertise and consume them. That PlayStation path is independent of Steam and must not be conflated with Steam Controller haptics.
 
-The **Steam Controller Trackpad Haptics** switch controls the global path.
-The diagnostic `LARP_STEAM_LEFT_HAPTICS=0` flag can disable left click/release
-feedback, while `LARP_STEAM_RIGHT_HAPTICS=0` disables right-pad movement
-ticks.
+## 6. Not implemented
 
-**Trackpad Haptic Intensity** uses +50% as its neutral point. The selectable
-range is -10% to +100% in 10% steps (0.4x to 1.5x baseline amplitude). It is
-separate from SDL grip rumble.
+- **Adaptive trigger resistance:** no trigger travel, force, breakpoint or resistance control is provided.
+- **Native trigger programs:** resistance/weapon report families are not translated into rumble.
+- **PCM streaming:** report families `0x86` and `0x88` are not emitted.
+- **Trigger vibration emulation:** no approximation of L2/R2 rumble is sent to Steam grips or trackpads in RC.
+- **Verified independent physical grip channels:** not claimed from the generic low/high SDL rumble API.
 
-### Trackpad output transport
+## 7. Verification and references
 
-Trackpad effects are written through a separate output-only HIDAPI handle
-opened from the SDL joystick path. The default command report is `0x82`:
+Software tests cover semantic event selection, intensity conversion, report encoding and selected HID write helper behavior. This is not a statement that all tests passed; nor does it replace a device test.
 
-| Field | Value |
-|---|---|
-| Report ID | `0x82` |
-| Trackpad selector | `0x00` left, `0x01` right |
-| Command | `0x01` tick, `0x02` click |
-| Gain | Signed dB value, clamped to the mapper's protocol range |
+No physical output acceptance record is included here for USB/Puck/Nereid. Validation must identify the exact transport and firmware, verify each intended physical actuator independently, record report bytes and logs, test stop/release behavior, and confirm ordinary input survives output failure.
 
-The `0x82` trackpad selector is zero-based. Do not reuse the side table from
-other Triton report families. Optional alternate trackpad modes use `0x81`
-pulse, `0x83` LFO tone, `0x84` sweep or `0x85` script reports. For trackpad
-`0x83`, selectors remain 0 (left) and 1 (right); clicks use a 135 Hz, 90 ms
-tone and ticks use a 190 Hz, 45 ms tone.
+Protocol and implementation detail: [protocol.md](protocol.md), [implementation.md](implementation.md). Outstanding validation: [todo.md](todo.md).
 
-## General rumble and grip motors
-
-General rumble uses SDL's `SDL_RumbleGamepad` low/high channels. VODKA applies
-the configured Steam-specific scale before calling SDL.
-
-The **Grip Rumble** switch and **Grip Rumble Intensity** control this path
-independently of trackpad haptics. Grip Rumble
-defaults to enabled and 100% scaling (effective only when the Steam mapper is
-enabled). Turning it off sends zero low/high values for Steam Controller
-devices.
-
-The exact physical actuator routing of the low/high channels has not been
-confirmed on USB/Puck/Nereid hardware. Treat the channels as the general
-rumble path, not as verified independent left/right grip control.
-
-## Troubleshooting
-
-- **Trackpad haptics do nothing:** enable both **Steam Controller 2026** and
-  **Steam Controller Trackpad Haptics**, then restart. Check for an unavailable
-  output handle or a failed write. A successful write does not prove a
-  physical effect.
-- **General rumble is too strong or inactive:** check **Grip Rumble** and
-  **Grip Rumble Intensity** independently of trackpad haptics.
-
-## Evidence and release validation
-
-Software tests cover trackpad event selection, intensity conversion and
-report encoding. These are source-level test cases; this page does not claim
-that the complete suite has passed.
-
-No physical output test is recorded for this branch in this documentation
-snapshot. The Actions API query for this branch returned no workflow runs on
-2026-12-17; check the current Actions page before release. The detailed
-hardware acceptance work is in [todo.md](todo.md).
-
-## Protocol references
-
-The report layouts and side mapping are community reverse-engineering
-material, not official Valve specifications:
-
+References:
 - [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
 - [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
 - [SDL HIDAPI](https://wiki.libsdl.org/SDL3/CategoryHIDAPI)
