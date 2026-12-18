@@ -205,7 +205,7 @@ union SdlEvent {
 
 // Keep this FFI layout pinned to SDL3's public SDL_GamepadSensorEvent and
 // SDL_Event ABI. A header/layout change must fail at compile time, not corrupt
-// the polling thread's stack when SDL_PeepEvents writes its event array.
+// the event-watch callback when SDL writes a sensor event.
 const _: [(); 48] = [(); std::mem::size_of::<GamepadSensorEvent>()];
 const _: [(); SDL_EVENT_SIZE] = [(); std::mem::size_of::<SdlEvent>()];
 const _: [(); 8] = [(); std::mem::align_of::<SdlEvent>()];
@@ -978,6 +978,10 @@ fn raw_button_is_forwarded(button: c_int, steam_left_mapper_enabled: bool) -> bo
     button != SDL_GAMEPAD_BUTTON_TOUCHPAD || !steam_left_mapper_enabled
 }
 
+fn sensor_requested(requested: bool, event_watch_installed: bool) -> bool {
+    requested && event_watch_installed
+}
+
 impl Raw {
     fn read(api: &Api, gamepad: Gamepad, steam_left_mapper_enabled: bool) -> Raw {
         // SAFETY: an open gamepad and SDL's button and axis numbers. When the
@@ -1195,7 +1199,10 @@ impl Thread<'_> {
                 None
             };
             let steam = if steam_mapper_enabled {
-                let wants_gyro = self.steam_settings.gyro_enabled();
+                let wants_gyro = sensor_requested(
+                    self.steam_settings.gyro_enabled(),
+                    self.sensor_watch_installed,
+                );
                 let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
                 let gyro_enabled = has_gyro && unsafe {
                     (self.api.set_gamepad_sensor_enabled)(gamepad, SDL_SENSOR_GYRO, true)
@@ -1203,7 +1210,10 @@ impl Thread<'_> {
                 if wants_gyro && !gyro_enabled {
                     tracing::warn!(slot, "Steam Controller gyro is unavailable; touchpads and buttons remain enabled");
                 }
-                let wants_accelerometer = self.steam_settings.accelerometer_enabled();
+                let wants_accelerometer = sensor_requested(
+                    self.steam_settings.accelerometer_enabled(),
+                    self.sensor_watch_installed,
+                );
                 let has_accelerometer = wants_accelerometer && unsafe {
                     (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_ACCEL)
                 };
@@ -1255,8 +1265,8 @@ impl Thread<'_> {
 
     /// The open pads' states into the snapshot.
     fn read(&mut self) {
-        // Avoid touching SDL's event queue or reserving the sensor buffer when
-        // no Steam pad has gyro requested or an enabled accelerometer.
+        // Only transfer samples when a Steam sensor stream is requested;
+        // the SDL event queue itself remains owned by the host.
         let read_sensors = self.pads.iter().flatten().any(|pad| {
             !pad.gamepad.is_null()
                 && pad.steam.as_ref().is_some_and(|steam| {
@@ -1641,6 +1651,14 @@ mod tests {
 
     fn sensor_event(which: u32, sensor: i32, timestamp: u64, data: [f32; 3]) -> GamepadSensorEvent {
         GamepadSensorEvent { _type: SDL_EVENT_GAMEPAD_SENSOR_UPDATE, _reserved: 0, _timestamp: timestamp, which, sensor, data, sensor_timestamp: timestamp }
+    }
+
+    #[test]
+    fn sensor_streams_require_an_installed_passive_event_watch() {
+        assert!(!sensor_requested(false, false));
+        assert!(!sensor_requested(false, true));
+        assert!(!sensor_requested(true, false));
+        assert!(sensor_requested(true, true));
     }
 
     #[test]
