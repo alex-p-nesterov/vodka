@@ -147,15 +147,6 @@ The runtime can select additional trackpad encoders through internal environment
 
 Report families have distinct layouts and side tables. Do not copy the `0x81` side mapping into `0x82` or `0x83`. **RC's `0x83` trackpad selector is 0/1**.
 
-## 6. Explicitly absent from RC
-
-- No `LARP_STEAM_TRIGGER_HAPTICS` setting or `steam_trigger_haptics` config field.
-- No GameInput L2/R2 rumble state, atomics, or Steam consumer.
-- No trigger-side `0x83` report encoder or grip-side output worker.
-- No L2/R2-to-right-trackpad mixer.
-- No native adaptive-trigger resistance or weapon/resistance-program translation.
-- No PCM stream setup/data reports `0x86`/`0x88`.
-
 The two additional analog input axes are exposed as part of the normal gamepad state.
 
 ## 6. References
