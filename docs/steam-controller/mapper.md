@@ -1,6 +1,6 @@
 # Steam Controller (2026 / Triton): mapper and input — RC
 
-**Branch:** `release-candidate/steamcontroller`  
+**Branch:** `0.7.7/steamcontroller/rc.2`  
 **Runtime:** Windows x64, exactly SDL 3.4.20  
 **Implementation:** `crates/larp-hle/src/modules/gameinput/steam.rs` and `gameinput/sdl.rs`.
 
@@ -175,6 +175,6 @@ The ordinary GameInput rumble path remains separate from discrete trackpad hapti
 
 The user-reported Puck test confirms the complete implemented feature set is available in an actual running setup. The source also contains focused tests for D-pad sectors/click gating, analog-stick math, camera deltas, gyro gates/timestamps, paddle/shake mapping, haptic event selection and bounded sensor-event handling; the existence of those tests is not itself a passing CI result.
 
-The Puck result covers the user's reported working configuration. Remaining validation is about recording the exact firmware, SDL DLL hash and VODKA build, exercising edge cases (sensor loss, reconnect, simultaneous paddle actions and fallback View mapping), and recording the exact build/runtime details for the USB and Puck passes. Nereid is the Steam Machine Linux receiver; because no Steam Machine is available for testing, that transport cannot currently be hardware-validated and must remain unverified. The full software and packaging gate is in [todo.md](todo.md).
+The USB and Puck results cover the user's reported working configuration, and the hardware tests are performed on a build assembled from a release artifact. Remaining work is not a repeat of the baseline feature test: record the exact artifact, firmware and SDL DLL hash, and cover untested edge cases such as sensor loss/recovery, simultaneous paddle actions and View fallback when the mapper is disabled. Nereid is the Steam Machine Linux receiver; because no Steam Machine is available for testing, that transport cannot currently be hardware-validated and must remain unverified. The full software and packaging gate is in [todo.md](todo.md).
 
 For the full source trace see [implementation.md](implementation.md); for device and API call details see [protocol.md](protocol.md).

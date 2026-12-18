@@ -1,15 +1,21 @@
 # Steam Controller — RC release checklist
 
-**Branch:** release-candidate/steamcontroller
+Branch: 0.7.7/steamcontroller/rc.2
 
-This page records user-reported functional passes for direct USB and Proteus Puck separately from remaining release-quality acceptance work. These results do not imply Nereid acceptance or completion of every edge-case test.
+This checklist separates confirmed user-reported functionality from source-level verification and optional edge-case hardening. Hardware results below are limited to Windows x64 and the transports explicitly tested.
 
-## 1. Confirmed in the current manual setup — USB and Proteus Puck
+## 1. Confirmed in the artifact-based manual test setup
 
-The user reports that VODKA starts and all implemented Steam Controller functions are available through both direct USB and the Proteus Puck receiver on Windows x64.
+The user reports that testing is performed on an application build assembled from a release artifact. The following are user-reported results, not claims of an automated hardware test.
 
-- [x] Direct USB controller identified by the supported 28DE:1302 hardware ID — user-reported end-to-end functional pass.
-- [x] Proteus Puck receiver identified by the supported 28DE:1304 hardware ID — user-reported end-to-end functional pass.
+| Device / transport | VID:PID | Result |
+|---|---|---|
+| Steam Controller over direct USB | 28DE:1302 | [x] End-to-end functional pass |
+| Proteus Puck receiver | 28DE:1304 | [x] End-to-end functional pass |
+| Nereid receiver (Steam Machine, Linux) | 28DE:1305 | Not testable — no Steam Machine available; remains unverified |
+
+For both USB and Puck, the reported working set includes:
+
 - [x] Ordinary controller controls.
 - [x] Left and right touchpad input.
 - [x] Gyroscope camera input.
@@ -17,87 +23,75 @@ The user reports that VODKA starts and all implemented Steam Controller function
 - [x] General game rumble.
 - [x] Discrete trackpad haptic effects.
 
-For both transports, the reported working set includes all listed input and output functions. Firmware, SDL3.dll SHA-256 and exact VODKA build identity were not supplied. These are user-reported functional results, not substitutes for automated checks or edge-case testing.
+Additional user-reported checks:
 
-The tested device/receiver, firmware, transport, SDL DLL hash and exact VODKA commit still need to be written into the release record.
+- [x] Unplug and reconnect the Steam Controller within the same game session.
+- [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller over direct USB without restarting the game.
+- [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller through Proteus Puck without restarting the game.
+- [x] Flydigi Direwolf 2 remains functional as a non-Steam SDL controller; other SDL controller models are not implied.
+- [x] The application build assembled from a release artifact is the test target; a duplicate development-build-versus-artifact smoke test is not required.
 
-## 2. Required before release
+Firmware, exact tested artifact name/run, exact VODKA source commit and SDL3.dll SHA-256 have not yet been captured in the test record. Do not infer these values.
 
-### A. Final source and automated checks
+## 2. Source and automated verification
 
-- [ ] Run the repository check script from a clean checkout: `.\scripts\check.ps1`.
-- [ ] Run the complete Windows CI/test workflow against the exact final RC commit and retain the result.
-- [ ] Confirm focused Steam mapper tests pass: D-pad/click gating, analog modes, camera deltas, gyro gates/timestamps, shake and paddles.
-- [ ] Confirm haptics tests pass: event generation, intensity conversion, report encoders and HID write helper behaviour.
-- [ ] Confirm shared GameInput tests pass: source selection, low/high rumble routing, target handoff and feedback mute.
-- [ ] Confirm there are no compiler warnings/errors or unexpected changes outside the RC branch.
+- [ ] Run .\scripts\check.ps1 from a clean checkout of this exact RC branch.
+- [ ] Confirm the Windows checks workflow passes for the final source commit; retain the run URL.
+- [ ] Review the focused Steam mapper and SDL transport tests in the check output and confirm they actually execute (mapper gates/math, timestamp handling, haptic event/report encoding, HID write result handling and sensor/touchpad recovery helpers).
+- [ ] Review shared GameInput tests for feedback mute generations, rumble routing and target handoff.
+- [ ] Confirm there are no new compiler warnings/errors or unintended changes outside this RC branch.
 
-### B. Real-device input matrix
+A successful earlier Windows release build is documented in docs/development/windows-release.md. Documentation-only commits since that build do not change the compiled code, but the final tested artifact's exact provenance should still be recorded before publishing.
 
-USB and Proteus Puck have separate user-reported functional passes. Nereid is listed for protocol completeness: it is the receiver built into Steam Machine (Linux). No Steam Machine is available for this project, so a physical Nereid test cannot currently be performed; this is an unavailable test environment, not a test failure.
+## 3. Remaining edge-case coverage
 
-| Device / transport | VID:PID | Result |
-|---|---|---|
-| Steam Controller over USB | 28DE:1302 | [x] User-reported end-to-end functional pass |
-| Proteus Puck receiver | 28DE:1304 | [x] User-reported end-to-end functional pass |
-| Nereid receiver (Steam Machine, Linux) | 28DE:1305 | Not testable — no Steam Machine available |
+These checks extend the confirmed baseline; they are not requests to repeat the USB/Puck functional test.
 
-For each tested transport:
+### A. Mapper and input edge cases
 
-- [ ] Verify all ordinary buttons and six axes, including the View-button fallback when the Steam mapper is disabled.
-- [ ] Verify left-pad D-pad mode, analog hybrid mode and analog absolute mode.
-- [ ] Verify right-pad camera movement, including fresh baseline after touch-up/touch-down.
-- [ ] Verify gyro activation from each configured gate, independent X/Y inversion and no large jump after a missed sensor interval.
-- [ ] Verify all four paddle slots independently and in simultaneous combinations.
-- [ ] Verify the accelerometer shake action when the sensor and action are enabled.
-- [ ] Verify basic controls still work when a sensor is unavailable or disabled.
-- [x] Unplug and reconnect the Steam Controller within the same game session — user-reported pass.
-- [ ] Confirm a fresh mapper state after reconnect.
+- [ ] Verify left-pad D-pad and both analog algorithms (hybrid / absolute), including dead-zone boundaries.
+- [ ] Verify View-button fallback when the Steam left-pad mapper is disabled.
+- [ ] Verify right-pad fresh baseline after touch-up/touch-down and camera delta clamping.
+- [ ] Verify gyro activation gates, independent X/Y inversion, short intervals, timestamp regression and long-gap handling.
+- [ ] Verify simultaneous combinations of all four paddle slots.
+- [ ] Verify accelerometer shake actions and cooldown.
+- [ ] Verify ordinary controls remain available when a sensor is absent/disabled.
+- [ ] Exercise gyro watchdog recovery after a stalled sensor stream.
+- [ ] Exercise touchpad read failure grace and full SDL gamepad reopen after sustained failures.
 
-### C. Haptic and rumble acceptance
+### B. Rumble and trackpad haptics edge cases
 
-- [x] General rumble is available through direct USB and Puck in the reported functional tests.
-- [ ] Verify low-only, high-only, low+high and stop requests independently; verify Grip Rumble off and intensity values 0%, 50%, 100% and 200%.
-- [ ] Verify ordinary rumble refresh, stop latency and no stuck output after mute, target handoff, disconnect or application exit.
-- [x] Trackpad haptic functionality is available through direct USB and Puck in the reported functional tests.
+- [ ] Verify low-only, high-only, low+high and stop requests independently; Grip Rumble off; intensity values 0%, 50%, 100% and 200%.
+- [ ] Verify rumble refresh/stop and no stuck output after mute, source-target handoff, disconnect or application exit.
 - [ ] Verify left click/release and right movement ticks independently, including initial-contact/stationary-touch silence, movement threshold and cooldown.
 - [ ] Verify trackpad intensity limits and the default 0x82 report bytes/selectors.
 - [ ] Verify optional HIDAPI export/handle absence, failed write, retry and recovery.
-- [ ] Confirm that loss of trackpad HIDAPI output does not stop ordinary input or general rumble.
+- [ ] Confirm loss of trackpad HIDAPI output does not stop ordinary input or general rumble.
 - [ ] Identify and record physical actuator response to the low/high SDL lanes; do not assume they mean left/right grips.
 
-### D. Shared controller regressions
+### C. Shared-controller and unavailable hardware
 
-**User-reported manual check:** switching live between the XInput Flydigi Direwolf 2 over Bluetooth and the Steam Controller works without restarting the game. The Steam Controller was tested through both direct USB and the Proteus Puck receiver.
-
-- [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller over direct USB, without a game restart.
-- [x] Live switching between Flydigi Direwolf 2 (Bluetooth / XInput) and Steam Controller through the Proteus Puck receiver, without a game restart.
-- [x] Flydigi Direwolf 2 (Bluetooth / XInput) remains functional as a non-Steam SDL controller — user-reported pass; other SDL controller models are not implied.
-- [ ] Verify native PlayStation input, rumble and PadHaptics remain independent of the Steam SDL/HIDAPI path — **not testable currently: no DualSense controller is available in the project hardware inventory.**
 - [ ] Verify Auto mode does not double-send to host and native HID counterparts.
 - [ ] Verify departed motor targets are stopped before replacement targets are used.
 - [ ] Verify feedback-strength mute invalidates queued output and no stale rumble resumes after unmute.
+- [ ] DualSense input/rumble/PadHaptics hardware validation is unavailable: no DualSense is present in the project hardware inventory.
+- Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux. No Steam Machine is available for this project, so physical Nereid validation cannot currently be performed. This is unavailable test hardware, not a failure.
 
-### E. Release artifact
+## 4. Tested artifact provenance
 
-- [ ] Build the clean package with `.\scripts\build-release.ps1`.
-- [ ] Test the extracted ZIP or installer on a clean Windows x64 environment, outside the source checkout.
-- [ ] Confirm the packaged SDL runtime is exactly 3.4.20 and record SDL3.dll SHA-256.
-- [ ] Confirm launcher settings persist and are projected to the game process after a fresh launch.
-- [ ] Smoke-test gyro, touchpads, paddles, general rumble and trackpad effects using the packaged artifact.
-- [ ] Verify release checksums and ensure the published source corresponds to the exact binary commit.
+The baseline hardware tests are already performed on a build assembled from a release artifact. Do not add a separate clean-machine install or repeat the same feature smoke test as a release blocker.
 
-## 3. Release record
+When available, append these metadata to the test record:
 
-For each hardware result, record:
-
-- VODKA commit SHA and build artifact name;
+- GitHub Actions run URL and artifact name;
+- source commit SHA used to build the tested artifact;
+- SDL runtime version (3.4.20) and tested SDL3.dll SHA-256;
 - controller/receiver model, VID:PID, firmware and transport;
-- Windows build and SDL 3.4.20 DLL SHA-256;
-- settings used (Steam mapper, gyro gates, paddle assignments and haptic toggles);
-- test case, pass/fail, observed behaviour and relevant log excerpt;
-- whether the check used a development build or the extracted release artifact.
+- mapper, gyro, paddle and haptic settings used;
+- test date, observed result and relevant log excerpt.
 
-## 4. Release decision
+## 5. Release decision
 
-The current user report establishes that all implemented Steam Controller functions work through both direct USB and the Proteus Puck receiver. It does not close automated checks, haptic stop/failure cases, shared-controller regressions or the packaged-artifact smoke test. Nereid is the Steam Machine Linux receiver; no Steam Machine is available for testing, so that transport remains unverified and cannot currently be tested. Keep hardware claims limited to the two tested Windows x64 transports.
+The user-reported Windows x64 functional baseline is confirmed for direct USB and Proteus Puck, including all implemented input and output feature groups listed above. Live switching with Flydigi Direwolf 2 is confirmed through both transports, and reconnect within the same game session is reported working.
+
+The remaining work is source/CI evidence, artifact provenance and targeted edge-case coverage. Do not describe Nereid or DualSense as failed: their hardware is unavailable for this project. Do not claim that every optional edge case has passed merely because the baseline functions work.

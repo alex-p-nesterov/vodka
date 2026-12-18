@@ -1,11 +1,11 @@
 # Steam Controller: SDL runtime and host-call contract — RC
 
-**Branch:** `release-candidate/steamcontroller`  
+**Branch:** `0.7.7/steamcontroller/rc.2`  
 **Primary implementation:** `crates/larp-hle/src/modules/gameinput/sdl.rs`.
 
 This page describes the host runtime and the native calls made by the Steam Controller adapter. For the full per-call signature inventory and Triton report layouts, see [protocol.md](protocol.md).
 
-**Manual status:** the user confirms that the Steam Controller starts and all implemented input/output functions work through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304) on Windows x64. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux; no Steam Machine is available for this project's testing, so Nereid cannot currently be physically tested and remains unverified. A clean packaged-runtime check and lifecycle/failure edge cases remain separate acceptance items.
+**Manual status:** the user confirms that the Steam Controller starts and all implemented input/output functions work through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304) on Windows x64. Testing is performed on a build assembled from a release artifact; the exact artifact identity and SDL3.dll hash have not yet been recorded. Nereid (28DE:1305) is the receiver built into Steam Machine, which runs Linux; no Steam Machine is available for this project's testing, so Nereid cannot currently be physically tested and remains unverified. Remaining checks concern source CI and specific lifecycle/failure edge cases, not a duplicate clean-package smoke test.
 
 ## 1. Runtime contract
 
@@ -49,7 +49,7 @@ Only `SDL_EVENT_GAMEPAD_SENSOR_UPDATE` is enabled for the mapper's sensor path. 
 - all three values are finite;
 - timestamp is newer than the stored sample for that device/sensor.
 
-The adapter keeps the newest sample per SDL joystick ID and sensor. It does not hand stale samples to the mapper. Sensor enablement is best effort and depends on both device capability and the return value of `SDL_SetGamepadSensorEnabled`.
+The adapter keeps the last-arriving valid sample per SDL joystick ID and sensor; it does not sort the event queue by sensor timestamp because a device/driver clock may reset. The gyro mapper validates timestamp progression, skips intervals below 3.5 ms, and re-baselines on gaps over 35 ms or timestamp regression. A separate watchdog re-enables the gyro after 750 ms without timestamp progress, retrying no more often than every 3 seconds. Sensor enablement is best effort and depends on both device capability and the return value of `SDL_SetGamepadSensorEnabled`.
 
 ## 4. Device and thread lifecycle
 
@@ -62,6 +62,8 @@ The SDL source has one owner thread. That thread:
 6. calls SDL rumble and writes optional raw-HID output;
 7. closes both the optional output handle and gamepad on disconnect/teardown;
 8. calls `SDL_Quit` from the same thread that initialized it.
+
+Touchpad read failures are handled separately from device disconnects: the last contact is retained for at most 125 ms, then treated as released. If reads continue failing for 2 seconds, the SDL gamepad is fully reopened; retries are backed off by 5 seconds. Reopen resets per-device mapper/touchpad state and re-enables requested sensors and the optional haptic output handle.
 
 The Steam processor itself is pure state translation. It has no SDL function pointers or native handles. The common GameInput poller receives the resulting snapshots through the existing source abstraction.
 
@@ -121,15 +123,16 @@ Before changing SDL or HIDAPI bindings:
 
 Do not weaken the version gate or integrity checks as a workaround for a mismatched runtime.
 
-## 9. Final runtime smoke test
+## 9. Artifact-based validation record
 
-Run this against the extracted release ZIP or installed package, not only from the development checkout:
+The user reports that the USB/Puck functional tests are run against an application build assembled from a release artifact. Do not repeat the same baseline feature checks on a development build or create a separate clean-machine smoke-test task solely to duplicate that validation.
 
-1. Confirm the bundled SDL3.dll reports exactly 3.4.20 and record its SHA-256.
-2. Launch with the normal packaged configuration; verify discovery, buttons, axes, both touchpads, gyro and paddles.
-3. Verify general rumble and discrete trackpad output separately.
-4. Unplug and reconnect the controller; verify that input and haptics recover without restarting VODKA and without stale output.
-5. Close the application while rumble/haptics have recently been active; confirm no output remains stuck.
-6. Repeat with trackpad HIDAPI output unavailable, where practical, and confirm ordinary input and general rumble continue.
+Record the provenance of the tested build when available:
 
-Do not change the SDL version gate or runtime integrity checks to make a local DLL load. Record the exact package, commit, SDL hash and test result in the release record.
+- GitHub Actions run URL and artifact name;
+- source commit SHA used to build the artifact;
+- SHA-256 of the tested SDL3.dll (expected version 3.4.20);
+- controller/receiver, VID:PID, transport and firmware;
+- settings used and any relevant logs.
+
+Keep the distinct edge cases in todo.md: sensor loss/recovery, sustained touchpad read failure, rumble stop/mute/handoff, HIDAPI failure/retry and application shutdown. Do not change the SDL version gate or runtime integrity checks to make a local DLL load.

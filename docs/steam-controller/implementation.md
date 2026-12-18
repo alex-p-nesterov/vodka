@@ -1,6 +1,6 @@
 # Steam Controller (Triton): source walkthrough — RC
 
-**Branch:** `release-candidate/steamcontroller`  
+**Branch:** `0.7.7/steamcontroller/rc.2`  
 **Primary sources:**
 - `crates/larp-hle/src/modules/gameinput.rs`
 - `crates/larp-hle/src/modules/gameinput/feedback.rs`
@@ -9,7 +9,7 @@
 
 This page follows the runtime from the common GameInput facade through SDL sampling, the Steam mapper and the two output paths included in this branch.
 
-**Manual status:** the current functional report confirms gyro, both touchpads, rear paddles and haptic feedback working together in the tested setup. The code walkthrough below documents the implementation; it is not a substitute for final-commit CI or the per-transport release checks in [todo.md](todo.md).
+**Manual status:** user-reported Windows x64 functional passes cover direct USB and Proteus Puck separately, including ordinary controls, both touchpads, gyro, rear paddles, general rumble and discrete trackpad haptics. Testing is performed on a build assembled from a release artifact. The exact artifact identity and SDL3.dll hash have not been recorded. This manual result does not replace source CI or edge-case coverage in [todo.md](todo.md).
 
 ## 1. Component boundaries
 
@@ -60,7 +60,7 @@ The left touchpad physical click is treated specially only while the Steam left-
 
 The adapter queries the number of SDL touchpads and reads finger zero from the left/right touchpad. It constructs `steam::Touch { down, x, y }` values.
 
-Sensor collection is conditional. The adapter enables gyro only if the mapper wants gyro and SDL reports the sensor. Accelerometer is enabled only when a non-`none` shake action needs it. SDL sensor update events are drained using a bounded queue loop; the latest valid sample for each joystick ID and sensor is kept. Non-finite samples, zero timestamps and stale timestamps are ignored.
+Sensor collection is conditional. The adapter enables gyro only if the mapper wants gyro and SDL reports the sensor. Accelerometer is enabled only when a non-`none` shake action needs it. SDL sensor update events are drained using a bounded queue loop; the last-arriving valid sample for each joystick ID and sensor is kept. Non-finite samples and zero timestamps are ignored. The gyro mapper validates timestamp progression and interval length; the SDL gyro watchdog re-enables a stalled sensor stream. Touchpad read failures briefly retain the last contact, then trigger a full SDL gamepad reopen after sustained failure.
 
 ### 3.3 Mapper invocation and publication
 

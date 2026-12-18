@@ -1,11 +1,11 @@
 # Steam Controller: common GameInput integration and output ownership — RC
 
-**Branch:** `release-candidate/steamcontroller`  
+**Branch:** `0.7.7/steamcontroller/rc.2`  
 **Scope:** the implemented Steam Controller SDL source and the shared GameInput wrapper.
 
 This document describes how the Steam Controller mapper fits into VODKA's existing controller infrastructure. Native PlayStation output remains a separate implementation.
 
-**Manual status:** the Steam gyro, touchpad, paddle and haptic paths are reported working in the current test setup. The remaining cross-controller checks below are regression coverage, not a claim that the current setup is broken.
+**Manual status:** the user reports that the implemented Steam Controller input and output functions work on Windows x64 through both direct USB and Proteus Puck, and that live switching with a Bluetooth Flydigi Direwolf 2 works through both transports. These are hardware results, not automated regression evidence. Remaining cross-controller checks are edge-case coverage, not a claim that the current setup is broken.
 
 ## 1. Common GameInput source model
 

@@ -1,11 +1,11 @@
-	# Steam Controller (Triton): haptics and output — RC
+# Steam Controller (Triton): haptics and output — RC
 
-**Branch:** `release-candidate/steamcontroller`  
+**Branch:** `0.7.7/steamcontroller/rc.2`  
 **Status:** implementation reference for the output paths included in this branch.
 
 This page describes the two Steam Controller output paths currently implemented in VODKA: general game rumble and discrete trackpad effects. Report layouts are based partly on community reverse-engineering material, not an official Valve application specification.
 
-**Manual status:** the user confirms that haptic functionality works through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304). This includes the controller's available rumble and trackpad-haptic functions. Ordinary GameInput rumble and discrete trackpad effects remain separate paths; Nereid is not covered.
+**Manual status:** the user confirms that haptic functionality works through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304) on Windows x64, using a build assembled from a release artifact. This includes general game rumble and discrete trackpad effects. Ordinary GameInput rumble and discrete trackpad effects remain separate paths; Nereid is not covered.
 
 ## 1. Output inventory
 

@@ -1,6 +1,6 @@
 # Steam Controller (Triton): device and protocol reference — RC
 
-**Branch:** `release-candidate/steamcontroller`  
+**Branch:** `0.7.7/steamcontroller/rc.2`  
 **Implementation sources:** `crates/larp-hle/src/modules/gameinput/sdl.rs` and `gameinput/steam.rs`.
 
 This page documents the protocol surface that the RC code actually uses. Report layouts are based on the VODKA encoders and community reverse-engineering references; they are not an official Valve application specification. Where the source only encodes a report but hardware acceptance is absent, that distinction is explicit.
@@ -61,7 +61,7 @@ Gyroscope and accelerometer use SDL's gamepad sensor API:
 - `SDL_SetGamepadSensorEnabled(gamepad, sensor, true)` requests sampling.
 - The event queue accepts only `SDL_EVENT_GAMEPAD_SENSOR_UPDATE` events.
 - Sensor event data is checked for a nonzero timestamp and finite XYZ values.
-- The newest sample per joystick ID and sensor is retained; older/equal timestamps do not replace it.
+- The last-arriving valid sample per joystick ID and sensor is retained. The event queue arrival order is authoritative; timestamps are validated downstream by the mapper, because a sensor clock can reset and regress.
 
 The event drain is bounded to at most four batches of 64 events per poll. The SDL event ABI is guarded with compile-time size/alignment assertions: the gamepad sensor event is 48 bytes and the enclosing SDL event union is 128 bytes with 8-byte alignment. This is intentionally pinned to the selected SDL ABI; a runtime update requires re-auditing these declarations.
 
