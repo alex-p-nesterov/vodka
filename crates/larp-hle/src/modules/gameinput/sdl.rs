@@ -740,6 +740,67 @@ impl Api {
     }
 }
 
+/// Narrow SDL sensor surface shared by production pad lifecycle and fake tests.
+trait SensorBackend {
+    type Handle: Copy;
+    fn has_sensor(&self, handle: Self::Handle, sensor: c_int) -> bool;
+    fn set_sensor_enabled(&self, handle: Self::Handle, sensor: c_int, enabled: bool) -> bool;
+}
+
+impl SensorBackend for Api {
+    type Handle = Gamepad;
+    fn has_sensor(&self, handle: Gamepad, sensor: c_int) -> bool {
+        // SAFETY: caller supplies a live handle on SDL's owner thread.
+        unsafe { (self.gamepad_has_sensor)(handle, sensor) }
+    }
+    fn set_sensor_enabled(&self, handle: Gamepad, sensor: c_int, enabled: bool) -> bool {
+        // SAFETY: caller supplies a live handle on SDL's owner thread.
+        unsafe { (self.set_gamepad_sensor_enabled)(handle, sensor, enabled) }
+    }
+}
+
+fn enable_requested_sensor<B: SensorBackend>(backend: &B, handle: B::Handle, requested: bool, sensor: c_int) -> bool {
+    requested && backend.has_sensor(handle, sensor) && backend.set_sensor_enabled(handle, sensor, true)
+}
+
+fn reenable_sensor<B: SensorBackend>(backend: &B, handle: B::Handle, sensor: c_int, was_enabled: bool) -> bool {
+    if was_enabled { backend.set_sensor_enabled(handle, sensor, false); }
+    enable_requested_sensor(backend, handle, true, sensor)
+}
+
+/// Optional output transport is independent from the SDL gamepad input handle.
+trait HapticsBackend {
+    type Handle: Copy;
+    fn open_output(&self, id: u32) -> Option<Self::Handle>;
+    fn close_output(&self, handle: Self::Handle);
+    fn write_output(&self, handle: Self::Handle, side: TritonTrackpadSide, effect: super::steam::HapticEffect, kind: super::steam::HapticReportKind, script_id: u8) -> Result<usize, c_int>;
+}
+
+impl HapticsBackend for Api {
+    type Handle = HidDevice;
+    fn open_output(&self, id: u32) -> Option<HidDevice> { self.open_haptics(id) }
+    fn close_output(&self, handle: HidDevice) { self.close_haptics(handle); }
+    fn write_output(&self, handle: HidDevice, side: TritonTrackpadSide, effect: super::steam::HapticEffect, kind: super::steam::HapticReportKind, script_id: u8) -> Result<usize, c_int> {
+        self.write_trackpad_haptic(Some(handle), side, effect, kind, script_id)
+    }
+}
+
+fn open_requested_haptics<B: HapticsBackend>(backend: &B, requested: bool, id: u32) -> Option<B::Handle> {
+    requested.then(|| backend.open_output(id)).flatten()
+}
+
+/// Failed writes close only the optional HID output handle; input stays live.
+fn write_haptics_or_close<B: HapticsBackend>(backend: &B, handle: &mut Option<B::Handle>, side: TritonTrackpadSide, effect: super::steam::HapticEffect, kind: super::steam::HapticReportKind, script_id: u8) -> Result<usize, c_int> {
+    let Some(open) = *handle else { return Err(-1) };
+    match backend.write_output(open, side, effect, kind, script_id) {
+        Ok(written) => Ok(written),
+        Err(error) => {
+            if let Some(open) = handle.take() { backend.close_output(open); }
+            Err(error)
+        }
+    }
+}
+
 fn hid_write_succeeded(written: c_int, requested: usize) -> bool {
     written >= 0 && (written as usize) >= requested
 }
@@ -856,6 +917,61 @@ mod haptic_transport_tests {
         assert_eq!(hid.write_report(reopened, &[0x82, 0, 1, 0xFD]), Ok(4));
         hid.close(reopened);
         FAKE_HID_CLOSE_COUNT.with(|value| assert_eq!(value.get(), 2));
+    }
+
+    #[derive(Default)]
+    struct FakeHapticsBackend {
+        open_ok: std::cell::Cell<bool>,
+        write_result: std::cell::Cell<c_int>,
+        next: std::cell::Cell<usize>,
+        closed: std::cell::RefCell<Vec<usize>>,
+    }
+
+    impl HapticsBackend for FakeHapticsBackend {
+        type Handle = usize;
+        fn open_output(&self, _id: u32) -> Option<usize> {
+            if !self.open_ok.get() { return None; }
+            let handle = self.next.get() + 1;
+            self.next.set(handle);
+            Some(handle)
+        }
+        fn close_output(&self, handle: usize) { self.closed.borrow_mut().push(handle); }
+        fn write_output(&self, _handle: usize, _side: TritonTrackpadSide, _effect: super::super::steam::HapticEffect, _kind: super::super::steam::HapticReportKind, _script_id: u8) -> Result<usize, c_int> {
+            let written = self.write_result.get();
+            if hid_write_succeeded(written, TRITON_HAPTIC_COMMAND_REPORT_LEN) { Ok(written as usize) } else { Err(written) }
+        }
+    }
+
+    #[test]
+    fn fake_hid_output_failure_closes_and_reopens_only_the_optional_handle() {
+        use super::super::steam::{HapticEffect, HapticReportKind};
+        let backend = FakeHapticsBackend {
+            open_ok: std::cell::Cell::new(true),
+            write_result: std::cell::Cell::new(3),
+            ..FakeHapticsBackend::default()
+        };
+        let mut output = open_requested_haptics(&backend, true, 44);
+        assert_eq!(output, Some(1));
+        let effect = HapticEffect { command: 1, gain_db: -3 };
+        assert_eq!(write_haptics_or_close(&backend, &mut output, TritonTrackpadSide::Left, effect, HapticReportKind::Command, 1), Err(3));
+        assert_eq!(output, None);
+        assert_eq!(*backend.closed.borrow(), vec![1]);
+
+        backend.write_result.set(4);
+        output = open_requested_haptics(&backend, true, 44);
+        assert_eq!(output, Some(2));
+        assert_eq!(write_haptics_or_close(&backend, &mut output, TritonTrackpadSide::Right, effect, HapticReportKind::Command, 1), Ok(4));
+        assert_eq!(output, Some(2));
+    }
+
+    #[test]
+    fn absent_fake_hid_output_does_not_block_ordinary_gamepad_input() {
+        let backend = FakeHapticsBackend::default();
+        let output = open_requested_haptics(&backend, true, 44);
+        let raw = Raw { buttons: buttons_from(|button| button == 0), axes: [8192, 0, 0, 0, 0, 0] };
+        assert!(output.is_none());
+        assert_eq!(raw.state().buttons, A);
+        assert!(raw.state().left_x > 0.24);
     }
 
     #[test]
@@ -1356,7 +1472,7 @@ impl Thread<'_> {
                 is_steam,
                 self.steam_settings.haptics_enabled(),
             );
-            let haptics = haptics_requested.then(|| self.api.open_haptics(id)).flatten();
+            let haptics = open_requested_haptics(&self.api, haptics_requested, id);
             let haptics_open_failed = haptics_requested && haptics.is_none();
             if haptics_open_failed {
                 tracing::warn!(slot, "Steam Controller raw HID haptics unavailable: SDL HIDAPI output handle could not be opened; retrying with backoff");
@@ -1366,10 +1482,7 @@ impl Thread<'_> {
                     self.steam_settings.gyro_enabled(),
                     self.sensor_watch_installed,
                 );
-                let has_gyro = wants_gyro && unsafe { (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_GYRO) };
-                let gyro_enabled = has_gyro && unsafe {
-                    (self.api.set_gamepad_sensor_enabled)(gamepad, SDL_SENSOR_GYRO, true)
-                };
+                let gyro_enabled = enable_requested_sensor(&self.api, gamepad, wants_gyro, SDL_SENSOR_GYRO);
                 if wants_gyro && !gyro_enabled {
                     tracing::warn!(slot, "Steam Controller gyro is unavailable; touchpads and buttons remain enabled");
                 }
@@ -1377,12 +1490,7 @@ impl Thread<'_> {
                     self.steam_settings.accelerometer_enabled(),
                     self.sensor_watch_installed,
                 );
-                let has_accelerometer = wants_accelerometer && unsafe {
-                    (self.api.gamepad_has_sensor)(gamepad, SDL_SENSOR_ACCEL)
-                };
-                let accelerometer_enabled = has_accelerometer && unsafe {
-                    (self.api.set_gamepad_sensor_enabled)(gamepad, SDL_SENSOR_ACCEL, true)
-                };
+                let accelerometer_enabled = enable_requested_sensor(&self.api, gamepad, wants_accelerometer, SDL_SENSOR_ACCEL);
                 if wants_accelerometer && !accelerometer_enabled {
                     tracing::warn!(slot, "Steam Controller accelerometer is unavailable; shake actions remain inactive");
                 }
@@ -1488,15 +1596,7 @@ impl Thread<'_> {
                 if steam.gyro_requested
                     && steam.gyro_watchdog.should_retry(steam.gyro_enabled, now)
                 {
-                    if steam.gyro_enabled {
-                        // SAFETY: this is the open SDL gamepad on its owning thread.
-                        unsafe { (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, false) };
-                    }
-                    // SAFETY: this is the open SDL gamepad on its owning thread.
-                    let has_gyro = unsafe { (self.api.gamepad_has_sensor)(pad.gamepad, SDL_SENSOR_GYRO) };
-                    let reenabled = has_gyro && unsafe {
-                        (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, true)
-                    };
+                    let reenabled = reenable_sensor(&self.api, pad.gamepad, SDL_SENSOR_GYRO, steam.gyro_enabled);
                     steam.gyro_enabled = reenabled;
                     let attempt = steam.gyro_watchdog.retry_attempted(now);
                     steam.processor.reset_gyro_timestamp();
@@ -1578,10 +1678,9 @@ impl Thread<'_> {
                         (TritonTrackpadSide::Right, output.haptics.right),
                     ] {
                         let Some(effect) = effect else { continue };
-                        let Some(handle) = pad.haptics else { break };
                         let effect = effect.with_intensity(steam.settings.haptic_intensity_percent);
-                        match self.api.write_trackpad_haptic(
-                            Some(handle), side, effect,
+                        match write_haptics_or_close(
+                            &self.api, &mut pad.haptics, side, effect,
                             steam.settings.haptic_report, steam.settings.haptic_script_id,
                         ) {
                             Ok(_) => {
@@ -1591,9 +1690,6 @@ impl Thread<'_> {
                                 }
                             }
                             Err(written) => {
-                                if let Some(handle) = pad.haptics.take() {
-                                    self.api.close_haptics(handle);
-                                }
                                 pad.haptics_reopen_after = now + HAPTICS_REOPEN_BACKOFF;
                                 if !pad.haptics_write_warned {
                                     tracing::warn!(
@@ -1696,23 +1792,15 @@ impl Thread<'_> {
         if let Some(steam) = &mut pad.steam {
             steam.processor = super::steam::Processor::default();
 
-            let has_gyro = steam.gyro_requested
-                && unsafe { (self.api.gamepad_has_sensor)(pad.gamepad, SDL_SENSOR_GYRO) };
-            steam.gyro_enabled = has_gyro && unsafe {
-                (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_GYRO, true)
-            };
+            steam.gyro_enabled = enable_requested_sensor(&self.api, pad.gamepad, steam.gyro_requested, SDL_SENSOR_GYRO);
             steam.gyro_watchdog = SensorWatchdog::new(now);
 
-            let has_accelerometer = steam.accelerometer_requested
-                && unsafe { (self.api.gamepad_has_sensor)(pad.gamepad, SDL_SENSOR_ACCEL) };
-            steam.accelerometer_enabled = has_accelerometer && unsafe {
-                (self.api.set_gamepad_sensor_enabled)(pad.gamepad, SDL_SENSOR_ACCEL, true)
-            };
+            steam.accelerometer_enabled = enable_requested_sensor(&self.api, pad.gamepad, steam.accelerometer_requested, SDL_SENSOR_ACCEL);
         }
 
         let haptics_requested = pad.steam.as_ref()
             .is_some_and(|steam| steam.settings.haptics_enabled());
-        pad.haptics = haptics_requested.then(|| self.api.open_haptics(id)).flatten();
+        pad.haptics = open_requested_haptics(&self.api, haptics_requested, id);
         let haptics_open_failed = haptics_requested && pad.haptics.is_none();
         if haptics_open_failed {
             tracing::warn!(slot, "Steam Controller trackpad haptics could not reopen after input handle recovery; retrying with backoff");
