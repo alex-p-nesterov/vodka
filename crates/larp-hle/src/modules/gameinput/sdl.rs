@@ -1841,6 +1841,7 @@ mod tests {
     fn gamepad_lifecycle_keeps_live_handles_and_disconnects_removed_or_lost_pads() {
         use GamepadLifecycleAction::{Disconnect, Keep, Reopen};
 
+        let now = Instant::now();
         assert_eq!(gamepad_lifecycle_action(true, Some(true), now, now), Keep);
         assert_eq!(gamepad_lifecycle_action(false, Some(true), now, now), Disconnect);
         assert_eq!(gamepad_lifecycle_action(true, Some(false), now, now), Disconnect);
