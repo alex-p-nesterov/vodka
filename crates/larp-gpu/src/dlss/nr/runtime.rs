@@ -138,6 +138,14 @@ fn drive_letter(path: &Path) -> Option<u8> {
 
 // Reject UNC, network drives, SUBST aliases and ambiguous relative locations
 // before walking any directories. NGX's global search policy is unchanged.
+fn direct_device(device: &str) -> bool {
+    let Some(name) = device.strip_prefix(r"\Device\") else {
+        return false;
+    };
+    let name = name.trim_end_matches('\\');
+    !name.is_empty() && !name.contains('\\')
+}
+
 fn local(path: &Path) -> bool {
     let Some(drive) = drive_letter(path) else {
         return false;
@@ -164,10 +172,7 @@ fn local(path: &Path) -> bool {
         .next()
         .unwrap_or_default();
     let device = String::from_utf16_lossy(first);
-    if !device
-        .strip_prefix(r"\Device\")
-        .is_some_and(|s| !s.is_empty() && !s.contains('\\'))
-    {
+    if !direct_device(&device) {
         return false;
     }
     let root = [u16::from(drive), b':' as u16, b'\\' as u16, 0];
@@ -1191,6 +1196,14 @@ mod tests {
         std::fs::remove_file(dll).unwrap();
         std::fs::remove_dir(compat).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn direct_device_accepts_only_a_single_volume_component() {
+        assert!(direct_device(r"\Device\HarddiskVolume3"));
+        assert!(direct_device(r"\Device\HarddiskVolume3\\"));
+        assert!(!direct_device(r"\Device\HarddiskVolume3\Partition1"));
+        assert!(!direct_device(r"\??\C:"));
     }
 
     #[test]
