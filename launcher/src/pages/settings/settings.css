@@ -63,3 +63,36 @@
   .steam-controller-layout { grid-template-columns: minmax(0, 1fr); }
   .steam-controller-view .controller { max-height: 360px; }
 }
+
+
+.steam-controller-view .controller .shell { fill: url(#bodyGrad); stroke: #101b24; stroke-width: 3; }
+.steam-controller-view[data-steam-view-panel="top"] .controller .shell { fill: url(#topBodyGrad); }
+.steam-controller-view[data-steam-view-panel="back"] .controller .shell { fill: url(#backBodyGrad); }
+.steam-controller-view .controller .shell-hi { fill: none; stroke: #fff; stroke-width: 1.5; opacity: .65; }
+.steam-controller-view .controller .seam { fill: none; stroke: #627789; stroke-width: 1.3; opacity: .55; }
+.steam-controller-view .controller .detail { fill: none; stroke: #91a5b4; stroke-width: 1.2; opacity: .72; }
+.steam-controller-view .controller .hardware { fill: #344958; stroke: #101b24; stroke-width: 2; }
+.steam-controller-view .controller .hardware-hi { fill: none; stroke: #9cb0bd; stroke-width: 1.4; opacity: .65; }
+.steam-controller-view .controller .label { font: 10px ui-monospace, monospace; fill: #547084; letter-spacing: .08em; }
+.steam-controller-view .controller .glyph { fill: #d8e1e8; font: 700 13px system-ui; dominant-baseline: middle; text-anchor: middle; }
+.steam-controller-view .controller .small-glyph { fill: #d8e1e8; font: 700 8px ui-monospace, monospace; dominant-baseline: middle; text-anchor: middle; }
+.steam-controller-view .controller .touch-surface { fill: #263b4b; stroke: #0c1922; stroke-width: 3; }
+.steam-controller-view .controller .touch-inner { fill: none; stroke: #9aafbd; stroke-width: 1; opacity: .55; }
+.steam-controller-view .controller .stick-cap { fill: url(#capGrad); stroke: #0d1821; stroke-width: 3; }
+.steam-controller-view .controller .stick-ring { fill: none; stroke: #8195a5; stroke-width: 2.5; }
+.steam-controller-view .controller .button-cap { fill: url(#buttonGrad); stroke: #14212b; stroke-width: 2.3; }
+.steam-controller-view .controller .active-mark { fill: #66c0f4; }
+.steam-controller-view .controller .grip-panel { fill: #3f596b; fill-opacity: .32; stroke: #9db1bf; stroke-width: 1.2; stroke-opacity: .55; }
+.steam-controller-view .controller .grip-ridge { fill: none; stroke: #c0d0da; stroke-width: 1.1; stroke-opacity: .38; stroke-linecap: round; }
+.steam-controller-view .controller .top-button-cap { fill: url(#topButtonGrad); stroke: #101b24; stroke-width: 2.2; }
+.steam-controller-view .controller .back-button-cap { fill: url(#backPaddleGrad); stroke: #101b24; stroke-width: 2.2; }
+.steam-controller-view .controller .control[data-control^="grip"] .hit { fill: #66c0f4; fill-opacity: .002; }
+.steam-controller-view .controller .control[data-control^="grip"]:hover .hit,
+.steam-controller-view .controller .control[data-control^="grip"]:focus .hit { fill-opacity: .2; stroke: var(--accent); }
+.steam-controller-view .controller .control[data-control^="paddle"] .hit { fill: #ffb36b; fill-opacity: .002; }
+.steam-controller-view .controller .control[data-control^="paddle"]:hover .hit,
+.steam-controller-view .controller .control[data-control^="paddle"]:focus .hit { fill: #ffb36b; fill-opacity: .2; stroke: #ffc18c; }
+.steam-controller-view .controller .control[data-control^="trigger"]:hover .hit,
+.steam-controller-view .controller .control[data-control^="bumper"]:hover .hit { fill: #79ca8a; fill-opacity: .2; stroke: #8be09b; }
+.steam-controller-view .controller .control[data-control="touch-left"] .hit,
+.steam-controller-view .controller .control[data-control="touch-right"] .hit { rx: 18; }
