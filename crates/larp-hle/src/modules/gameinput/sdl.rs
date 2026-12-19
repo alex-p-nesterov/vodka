@@ -1917,7 +1917,7 @@ mod tests {
             sensor: sensor_event(17, SDL_SENSOR_GYRO, 110, [4.0, 5.0, 6.0]),
         };
         // Non-sensor events are ignored by the watch's type guard.
-        unsafe { unrelated.sensor._type = 0x100 };
+        unrelated.sensor._type = 0x100;
         assert!(unsafe {
             sensor_event_watch(std::ptr::null_mut(), &mut unrelated)
         });
@@ -2098,7 +2098,7 @@ mod tests {
         let mut wrong_type = sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 0.0, 0.0]);
         wrong_type._type = 0;
         retain_latest_sensor_sample(&mut samples, wrong_type);
-        let mut wrong_sensor = sensor_event(17, 99, 100, [1.0, 0.0, 0.0]);
+        let wrong_sensor = sensor_event(17, 99, 100, [1.0, 0.0, 0.0]);
         retain_latest_sensor_sample(&mut samples, wrong_sensor);
         retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 120, [f32::NAN, 0.0, 0.0]));
         assert!(samples.iter().all(Option::is_none));
@@ -2228,7 +2228,7 @@ mod tests {
 
         fn close(&mut self, handle: usize) {
             assert!(
-                self.live_handles.remove(&handle),
+                self.owned_handles.remove(&handle),
                 "a fake SDL gamepad handle must be closed exactly once"
             );
             self.connected_handles.remove(&handle);
@@ -2290,7 +2290,7 @@ mod tests {
         // A second removal still closes exactly one handle.
         slot.tick(&mut api, false, now);
         assert_eq!(api.close_calls, 2);
-        assert!(api.live_handles.is_empty());
+        assert!(api.owned_handles.is_empty());
     }
 
     #[test]
