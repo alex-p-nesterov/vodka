@@ -2016,15 +2016,12 @@ impl<B: ThreadPadBackend> Thread<'_, B> {
             });
             let (low, high) = speeds;
             let stop = speeds == (0, 0);
-            // SAFETY: an open gamepad.
-            let sent = unsafe {
-                self.api.rumble_gamepad_backend(
-                    pad.gamepad,
-                    low,
-                    high,
-                    if stop { 0 } else { RUMBLE_HOLD_MS },
-                )
-            };
+            let sent = self.api.rumble_gamepad_backend(
+                pad.gamepad,
+                low,
+                high,
+                if stop { 0 } else { RUMBLE_HOLD_MS },
+            );
             if !sent && !self.rumble_refused {
                 self.rumble_refused = true;
                 tracing::warn!(
@@ -3062,7 +3059,7 @@ mod tests {
     }
 
     #[test]
-    fn fake_thread_disconnects_when_sdl_handle_is_lost() {
+    fn fake_thread_reopens_when_sdl_handle_is_lost() {
         let backend = FakePadLifecycleBackend {
             listed: std::cell::Cell::new(true),
             fail_list_update: std::cell::Cell::new(false),
@@ -3085,14 +3082,20 @@ mod tests {
         };
 
         thread.plug();
+        let old_handle = thread.pads[0].as_ref().unwrap().gamepad;
         thread.api.connected.set(false);
         thread.plug();
 
-        assert!(thread.pads[0].is_none());
-        assert!(lock(&shared.pads)[0].is_none());
+        // The device is still listed, so plug() closes the disconnected handle
+        // and opens a fresh one during the same enumeration pass.
+        let replacement = thread.pads[0].as_ref().unwrap().gamepad;
+        assert_ne!(replacement, old_handle, "a lost SDL handle must be replaced");
+        assert!(lock(&shared.pads)[0].is_some());
         assert_eq!(thread.api.close_gamepad_count(), 1);
+
         thread.plug();
-        assert_eq!(thread.api.close_gamepad_count(), 1, "a lost handle is closed exactly once");
+        assert_eq!(thread.api.close_gamepad_count(), 1, "the lost handle is closed exactly once");
+        assert_eq!(thread.api.open_calls.get(), 2);
     }
 
     #[test]
