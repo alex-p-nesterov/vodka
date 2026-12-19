@@ -485,6 +485,8 @@ api! {
     get_error: c"SDL_GetError" => unsafe extern "C" fn() -> *const c_char,
     free: c"SDL_free" => unsafe extern "C" fn(*mut c_void),
     event_enabled: c"SDL_EventEnabled" => unsafe extern "C" fn(u32) -> bool,
+    push_event: c"SDL_PushEvent" => unsafe extern "C" fn(*mut SdlEvent) -> bool,
+    poll_event: c"SDL_PollEvent" => unsafe extern "C" fn(*mut SdlEvent) -> bool,
     add_event_watch: c"SDL_AddEventWatch" => unsafe extern "C" fn(unsafe extern "C" fn(*mut c_void, *mut SdlEvent) -> bool, *mut c_void) -> bool,
     remove_event_watch: c"SDL_RemoveEventWatch" => unsafe extern "C" fn(unsafe extern "C" fn(*mut c_void, *mut SdlEvent) -> bool, *mut c_void),
     update_gamepads: c"SDL_UpdateGamepads" => unsafe extern "C" fn(),
@@ -3157,6 +3159,69 @@ mod tests {
         assert_eq!(thread.api.close_gamepad_count(), 1);
         assert_eq!(thread.api.remove_watch_calls.get(), 1);
         assert_eq!(thread.api.quit_calls.get(), 1);
+    }
+
+    #[test]
+    fn sdl_runtime_event_watch_observes_sensor_event_without_consuming_it() {
+        // This is a real SDL integration test when SDL3.dll is available next
+        // to the test executable or through LARP_SDL_PATH. CI environments
+        // without the pinned runtime skip it rather than substituting a queue
+        // simulation (covered separately by the callback unit test).
+        let Ok((api, _path)) = Api::load() else {
+            return;
+        };
+        if !supported_sdl_version(api.version) {
+            return;
+        }
+
+        // SAFETY: this test owns SDL initialization and teardown on this test
+        // thread; it does not run concurrently with another SDL integration test.
+        unsafe {
+            (api.set_main_ready)();
+            if !(api.init)(SDL_INIT_GAMEPAD) {
+                return;
+            }
+        }
+
+        if !unsafe { (api.event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE) } {
+            unsafe { (api.quit)() };
+            return;
+        }
+
+        let _ = take_sensor_samples();
+        let installed = unsafe {
+            (api.add_event_watch)(sensor_event_watch, std::ptr::null_mut())
+        };
+        assert!(installed, "SDL must accept the sensor event watch");
+
+        // Drain unrelated startup events before injecting the test event.
+        let mut queued = SdlEvent { padding: [0; SDL_EVENT_SIZE] };
+        while unsafe { (api.poll_event)(&mut queued) } {}
+
+        let mut pushed = SdlEvent {
+            sensor: sensor_event(0x51A7, SDL_SENSOR_GYRO, 987_654, [0.25, -0.5, 1.0]),
+        };
+        let accepted = unsafe { (api.push_event)(&mut pushed) };
+        assert!(accepted, "SDL must queue the enabled sensor event");
+
+        let observed = take_sensor_samples();
+        assert_eq!(
+            observed.iter().flatten().find(|sample| sample.which == 0x51A7).and_then(|sample| sample.gyro),
+            Some(([0.25, -0.5, 1.0], 987_654)),
+            "the real SDL event watch must capture the sensor sample"
+        );
+
+        let mut delivered = SdlEvent { padding: [0; SDL_EVENT_SIZE] };
+        assert!(unsafe { (api.poll_event)(&mut delivered) }, "the event watch must not consume the host event");
+        let delivered_sensor = unsafe { delivered.sensor };
+        assert_eq!(delivered_sensor._type, SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
+        assert_eq!(delivered_sensor.which, 0x51A7);
+        assert_eq!(delivered_sensor.sensor_timestamp, 987_654);
+
+        unsafe {
+            (api.remove_event_watch)(sensor_event_watch, std::ptr::null_mut());
+            (api.quit)();
+        }
     }
 
 }
