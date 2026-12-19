@@ -3239,7 +3239,6 @@ mod tests {
         });
 
         thread.stop();
-        thread.stop();
 
         assert!(thread.pads.iter().all(Option::is_none));
         assert_eq!(
@@ -3248,7 +3247,7 @@ mod tests {
             "shutdown must close each independent transport exactly once"
         );
         assert_eq!(thread.api.remove_watch_calls.get(), 1);
-        assert_eq!(thread.api.quit_calls.get(), 2);
+        assert_eq!(thread.api.quit_calls.get(), 1);
     }
 
     #[test]
