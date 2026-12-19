@@ -221,6 +221,7 @@ impl Default for LaunchOptions {
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
 
+            steam_controller: false,
             steam_haptics: false,
             steam_haptic_intensity: 50,
             steam_grip_rumble: true,
@@ -970,7 +971,9 @@ mod tests {
         );
     }
 
- {
+
+    #[test]
+    fn steam_controller_options_default_for_old_configs_and_round_trip() {
         let mut config: Config =
             serde_json::from_str(r#"{"launch":{"lazyPipelines":true,"steamTriggerHaptics":true}}"#).unwrap();
 
