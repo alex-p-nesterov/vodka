@@ -334,8 +334,23 @@ def delta(base, candidate, policy):
     return result
 
 
+def relative_path(root, path):
+    root = Path(root).resolve()
+    current = Path(path).resolve()
+    parts = []
+    while True:
+        if os.path.samefile(current, root):
+            return Path(*reversed(parts)).as_posix()
+        parent = current.parent
+        if parent == current:
+            break
+        parts.append(current.name)
+        current = parent
+    raise ValueError(f"{str(path)!r} is not inside {str(root)!r}")
+
+
 def artifact(root, path, role):
-    return proof.reference(root, path.resolve().relative_to(root).as_posix(), role)
+    return proof.reference(root, relative_path(root, path), role)
 
 
 def compare(a_path, b_path, review_path=None, root=None):
