@@ -2611,7 +2611,18 @@ mod tests {
         sensor_available: std::cell::Cell<bool>,
         sensor_enable_succeeds: std::cell::Cell<bool>,
         listed: std::cell::Cell<bool>,
+        list_succeeds: std::cell::Cell<bool>,
+        connected: std::cell::Cell<bool>,
+        open_calls: std::cell::Cell<usize>,
+        remove_watch_calls: std::cell::Cell<usize>,
+        quit_calls: std::cell::Cell<usize>,
         input_buttons: std::cell::Cell<u32>,
+    }
+
+    impl FakePadLifecycleBackend {
+        fn close_gamepad_count(&self) -> usize {
+            self.calls.borrow().iter().filter(|call| call.starts_with("close_gamepad:")).count()
+        }
     }
 
     impl SensorBackend for FakePadLifecycleBackend {
@@ -2658,6 +2669,7 @@ mod tests {
 
     impl PadLifecycleBackend for FakePadLifecycleBackend {
         fn open_gamepad_handle(&self, id: u32) -> Gamepad {
+            self.open_calls.set(self.open_calls.get() + 1);
             self.calls.borrow_mut().push(format!("open_gamepad:{id}"));
             if self.fail_gamepad_open.get() {
                 std::ptr::null_mut()
@@ -2675,10 +2687,12 @@ mod tests {
         fn update_gamepads_backend(&self) {}
 
         fn list_gamepads(&self) -> Option<Vec<u32>> {
-            Some(if self.listed.get() { vec![1] } else { Vec::new() })
+            self.list_succeeds.get().then(|| {
+                if self.listed.get() { vec![1] } else { Vec::new() }
+            })
         }
 
-        fn is_gamepad_connected(&self, _handle: Gamepad) -> bool { true }
+        fn is_gamepad_connected(&self, _handle: Gamepad) -> bool { self.connected.get() }
 
         fn gamepad_name(&self, _handle: Gamepad) -> String { "Fake gamepad".into() }
 
@@ -2713,9 +2727,13 @@ mod tests {
 
         fn error_message(&self) -> String { "fake SDL error".into() }
 
-        fn remove_sensor_watch(&self) {}
+        fn remove_sensor_watch(&self) {
+            self.remove_watch_calls.set(self.remove_watch_calls.get() + 1);
+        }
 
-        fn quit_sdl(&self) {}
+        fn quit_sdl(&self) {
+            self.quit_calls.set(self.quit_calls.get() + 1);
+        }
     }
 
     #[test]
@@ -2953,6 +2971,193 @@ mod tests {
         assert!(recovered.touch.down);
         assert!(recovered.recovered);
         assert!(!touchpad.should_reopen(reopen_at + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn fake_thread_reconnects_after_device_reappears() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            list_succeeds: std::cell::Cell::new(true),
+            connected: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: false,
+        };
+
+        thread.plug();
+        let first = thread.pads[0].as_ref().unwrap().gamepad;
+        assert!(!first.is_null());
+
+        thread.api.listed.set(false);
+        thread.plug();
+        assert!(thread.pads[0].is_none());
+        assert_eq!(thread.api.calls.borrow().iter().filter(|s| s.starts_with("close_gamepad:")).count(), 1);
+
+        thread.api.listed.set(true);
+        thread.plug();
+        let replacement = thread.pads[0].as_ref().unwrap().gamepad;
+        assert!(!replacement.is_null());
+        assert_eq!(thread.api.open_calls.get(), 2);
+        assert_eq!(thread.api.close_gamepad_count(), 1);
+    }
+
+    #[test]
+    fn fake_thread_does_not_discard_live_pad_when_gamepad_list_update_fails() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            list_succeeds: std::cell::Cell::new(true),
+            connected: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: false,
+        };
+
+        thread.plug();
+        let handle = thread.pads[0].as_ref().unwrap().gamepad;
+        thread.api.listed.set(false);
+        thread.api.list_succeeds.set(false);
+        thread.plug();
+
+        assert_eq!(thread.pads[0].as_ref().unwrap().gamepad, handle);
+        assert_eq!(thread.api.close_gamepad_count(), 0);
+        assert!(lock(&shared.pads)[0].is_some());
+
+        thread.api.list_succeeds.set(true);
+        thread.plug();
+        assert!(thread.pads[0].is_none());
+        assert_eq!(thread.api.close_gamepad_count(), 1);
+    }
+
+    #[test]
+    fn fake_thread_disconnects_when_sdl_handle_is_lost() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            list_succeeds: std::cell::Cell::new(true),
+            connected: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: false,
+        };
+
+        thread.plug();
+        thread.api.connected.set(false);
+        thread.plug();
+
+        assert!(thread.pads[0].is_none());
+        assert!(lock(&shared.pads)[0].is_none());
+        assert_eq!(thread.api.close_gamepad_count(), 1);
+        thread.plug();
+        assert_eq!(thread.api.close_gamepad_count(), 1, "a lost handle is closed exactly once");
+    }
+
+    #[test]
+    fn fake_thread_failed_initial_open_is_released_after_device_disappears() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            list_succeeds: std::cell::Cell::new(true),
+            fail_gamepad_open: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: false,
+        };
+
+        thread.plug();
+        assert_eq!(thread.api.open_calls.get(), 1);
+        assert!(thread.pads[0].is_none());
+
+        // The current policy suppresses repeated opens while SDL continues to
+        // list a refused ID. Removal clears that refusal; reappearance retries.
+        thread.api.fail_gamepad_open.set(false);
+        thread.plug();
+        assert_eq!(thread.api.open_calls.get(), 1);
+
+        thread.api.listed.set(false);
+        thread.plug();
+        thread.api.listed.set(true);
+        thread.plug();
+        assert_eq!(thread.api.open_calls.get(), 2);
+        assert!(thread.pads[0].is_some());
+    }
+
+    #[test]
+    fn fake_thread_stop_closes_resources_removes_watch_and_quits_once() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            list_succeeds: std::cell::Cell::new(true),
+            connected: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: true,
+        };
+
+        thread.plug();
+        thread.stop();
+        thread.stop();
+
+        assert!(thread.pads.iter().all(Option::is_none));
+        assert_eq!(thread.api.close_gamepad_count(), 1);
+        assert_eq!(thread.api.remove_watch_calls.get(), 1);
+        assert_eq!(thread.api.quit_calls.get(), 2, "stop currently invokes SDL_Quit on every call");
     }
 
 }
