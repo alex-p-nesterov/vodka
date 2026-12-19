@@ -90,6 +90,17 @@ fn empty_config_has_the_windows_wire_defaults() {
             "weatherFix": false, "rainFix": false, "gpuCrashDiagnostics": false,
             "dsInput": "auto", "dsTriggers": true, "dsTriggerStrength": "strong",
             "dsLightbar": "dynamic", "dsHaptics": true, "dstorageCacheGb": null,
+            "steamController": false, "steamGripRumble": true, "steamGripRumbleIntensity": 100,
+            "steamGyroDeadzone": 0.02500000037252903, "steamGyroEnabled": true,
+            "steamGyroInvertX": false, "steamGyroInvertY": false, "steamGyroLeftGrip": false,
+            "steamGyroLeftStick": false, "steamGyroRightGrip": false, "steamGyroRightPad": true,
+            "steamGyroRightStick": true, "steamGyroSensitivity": 5,
+            "steamHapticIntensity": 50, "steamHaptics": false, "steamLeftAlgorithm": "hybrid",
+            "steamLeftDeadzone": 0.10000000149011612, "steamLeftEnabled": true,
+            "steamLeftMode": "dpad", "steamLeftSensitivity": 1,
+            "steamPaddleLeftBottom": "none", "steamPaddleLeftTop": "none",
+            "steamPaddleRightBottom": "none", "steamPaddleRightTop": "none",
+            "steamRightEnabled": true, "steamRightSensitivity": 1400, "steamShakeAction": "none",
             "useMfgUnlocker": true, "mfgUnlocker": ""
         }
     }"#,
