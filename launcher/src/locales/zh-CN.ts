@@ -1,5 +1,9 @@
 // Simplified Chinese launcher translations — originally contributed by @megumiss (PR #137).
 export default {
+  "Steam Controller diagram": "Steam 控制器示意图",
+  "Controller view": "控制器视图",
+  "Front": "正面",
+  "Top": "顶部",
   "Steam Controller 2026": "2026 Steam Controller",
   "Enable the SDL3 input mapper for Valve Triton controllers. Steam Client is not required at runtime.": "启用 Valve Triton 控制器的 SDL3 输入映射。运行游戏时无需启动 Steam 客户端。",
   "Steam Controller Trackpad Haptics": "Steam Controller 触控板触觉反馈",
