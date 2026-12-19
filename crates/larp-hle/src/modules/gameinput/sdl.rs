@@ -1111,6 +1111,32 @@ fn haptics_reopen_due(requested: bool, handle_open: bool, now: Instant, retry_af
     requested && !handle_open && now >= retry_after
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GamepadLifecycleAction {
+    Keep,
+    Reopen,
+    Disconnect,
+}
+
+/// Decide the next lifecycle transition without performing SDL calls.
+/// connected is None only while a previous full reopen left the slot
+/// temporarily without an SDL handle.
+fn gamepad_lifecycle_action(
+    listed: bool,
+    connected: Option<bool>,
+    reopen_due: bool,
+) -> GamepadLifecycleAction {
+    if !listed {
+        return GamepadLifecycleAction::Disconnect;
+    }
+    match connected {
+        Some(true) => GamepadLifecycleAction::Keep,
+        Some(false) => GamepadLifecycleAction::Disconnect,
+        None if reopen_due => GamepadLifecycleAction::Reopen,
+        None => GamepadLifecycleAction::Keep,
+    }
+}
+
 impl Raw {
     fn read(api: &Api, gamepad: Gamepad, steam_left_mapper_enabled: bool) -> Raw {
         // SAFETY: an open gamepad and SDL's button and axis numbers. When the
@@ -1234,19 +1260,25 @@ impl Thread<'_> {
                     (
                         pad.id,
                         pad.name.clone(),
-                        Instant::now() >= pad.touchpad_reopen_after,
+                        gamepad_lifecycle_action(
+                            listed.contains(&pad.id),
+                            None,
+                            Instant::now() >= pad.touchpad_reopen_after,
+                        ),
                     )
                 });
-            if let Some((id, name, retry)) = pending_reopen {
-                if !listed.contains(&id) {
-                    tracing::info!(slot, "host pads: disconnected while recovering: {name}");
-                    let pad = self.pads[slot].take().expect("checked above");
-                    if let Some(handle) = pad.haptics {
-                        self.api.close_haptics(handle);
+            if let Some((_id, name, action)) = pending_reopen {
+                match action {
+                    GamepadLifecycleAction::Keep => {}
+                    GamepadLifecycleAction::Reopen => self.reopen_steam_gamepad(slot),
+                    GamepadLifecycleAction::Disconnect => {
+                        tracing::info!(slot, "host pads: disconnected while recovering: {name}");
+                        let pad = self.pads[slot].take().expect("checked above");
+                        if let Some(handle) = pad.haptics {
+                            self.api.close_haptics(handle);
+                        }
+                        lock(&self.shared.pads)[slot] = None;
                     }
-                    lock(&self.shared.pads)[slot] = None;
-                } else if retry {
-                    self.reopen_steam_gamepad(slot);
                 }
                 continue;
             }
@@ -1256,7 +1288,10 @@ impl Thread<'_> {
             };
             let id = pad.id;
             // SAFETY: an open gamepad.
-            if listed.contains(&id) && unsafe { (self.api.gamepad_connected)(pad.gamepad) } {
+            let connected = unsafe { (self.api.gamepad_connected)(pad.gamepad) };
+            if gamepad_lifecycle_action(listed.contains(&id), Some(connected), false)
+                == GamepadLifecycleAction::Keep
+            {
                 continue;
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
@@ -1798,6 +1833,41 @@ mod tests {
 
     fn sensor_event(which: u32, sensor: i32, timestamp: u64, data: [f32; 3]) -> GamepadSensorEvent {
         GamepadSensorEvent { _type: SDL_EVENT_GAMEPAD_SENSOR_UPDATE, _reserved: 0, _timestamp: timestamp, which, sensor, data, sensor_timestamp: timestamp }
+    }
+
+    #[test]
+    fn gamepad_lifecycle_keeps_live_handles_and_disconnects_removed_or_lost_pads() {
+        use GamepadLifecycleAction::{Disconnect, Keep, Reopen};
+
+        assert_eq!(gamepad_lifecycle_action(true, Some(true), false), Keep);
+        assert_eq!(gamepad_lifecycle_action(false, Some(true), false), Disconnect);
+        assert_eq!(gamepad_lifecycle_action(true, Some(false), false), Disconnect);
+        assert_eq!(gamepad_lifecycle_action(false, None, true), Disconnect);
+        assert_eq!(gamepad_lifecycle_action(true, None, false), Keep);
+        assert_eq!(gamepad_lifecycle_action(true, None, true), Reopen);
+    }
+
+    #[test]
+    fn gamepad_reconnect_waits_for_backoff_and_retries_until_handle_returns() {
+        use GamepadLifecycleAction::{Keep, Reopen};
+
+        let now = Instant::now();
+        let retry_after = now + TOUCHPAD_REOPEN_BACKOFF;
+        assert_eq!(
+            gamepad_lifecycle_action(true, None, now >= retry_after),
+            Keep,
+            "a failed reopen must leave the slot pending during backoff"
+        );
+        assert_eq!(
+            gamepad_lifecycle_action(true, None, retry_after >= retry_after),
+            Reopen,
+            "a still-listed device is retried when its backoff expires"
+        );
+        assert_eq!(
+            gamepad_lifecycle_action(true, Some(true), true),
+            Keep,
+            "once the replacement handle exists, the slot returns to the live state"
+        );
     }
 
     #[test]
