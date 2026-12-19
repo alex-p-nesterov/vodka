@@ -3019,7 +3019,7 @@ mod tests {
     fn fake_thread_does_not_discard_live_pad_when_gamepad_list_update_fails() {
         let backend = FakePadLifecycleBackend {
             listed: std::cell::Cell::new(true),
-            list_succeeds: std::cell::Cell::new(true),
+            fail_list_update: std::cell::Cell::new(false),
             connected: std::cell::Cell::new(true),
             ..FakePadLifecycleBackend::default()
         };
@@ -3058,7 +3058,7 @@ mod tests {
     fn fake_thread_disconnects_when_sdl_handle_is_lost() {
         let backend = FakePadLifecycleBackend {
             listed: std::cell::Cell::new(true),
-            list_succeeds: std::cell::Cell::new(true),
+            fail_list_update: std::cell::Cell::new(false),
             connected: std::cell::Cell::new(true),
             ..FakePadLifecycleBackend::default()
         };
@@ -3092,7 +3092,7 @@ mod tests {
     fn fake_thread_failed_initial_open_is_released_after_device_disappears() {
         let backend = FakePadLifecycleBackend {
             listed: std::cell::Cell::new(true),
-            list_succeeds: std::cell::Cell::new(true),
+            fail_list_update: std::cell::Cell::new(false),
             fail_gamepad_open: std::cell::Cell::new(true),
             ..FakePadLifecycleBackend::default()
         };
@@ -3133,7 +3133,7 @@ mod tests {
     fn fake_thread_stop_closes_resources_removes_watch_and_quits_once() {
         let backend = FakePadLifecycleBackend {
             listed: std::cell::Cell::new(true),
-            list_succeeds: std::cell::Cell::new(true),
+            fail_list_update: std::cell::Cell::new(false),
             connected: std::cell::Cell::new(true),
             ..FakePadLifecycleBackend::default()
         };
