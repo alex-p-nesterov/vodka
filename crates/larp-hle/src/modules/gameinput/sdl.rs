@@ -807,6 +807,91 @@ impl PadLifecycleBackend for Api {
     }
 }
 
+/// The complete SDL-facing surface used by the pad owner thread.
+/// Production delegates to SDL; tests can drive the same Thread state machine
+/// without loading SDL or opening real devices.
+trait ThreadPadBackend: PadLifecycleBackend {
+    fn update_gamepads_backend(&self) {}
+    fn list_gamepads(&self) -> Option<Vec<u32>> { None }
+    fn is_gamepad_connected(&self, _handle: Gamepad) -> bool { false }
+    fn gamepad_name(&self, _handle: Gamepad) -> String { String::new() }
+    fn device_ids(&self, _id: u32) -> (u16, u16) { (0, 0) }
+    fn sdl_version(&self) -> c_int { 0 }
+    fn read_raw(&self, _handle: Gamepad, _steam_left_mapper_enabled: bool) -> Raw { Raw::default() }
+    fn touchpad_count(&self, _handle: Gamepad) -> c_int { 0 }
+    fn read_touchpad(&self, _handle: Gamepad, _index: c_int) -> Result<super::steam::Touch, String> {
+        Err("fake backend does not provide touchpad input".into())
+    }
+    fn steam_input(
+        &self,
+        _handle: Gamepad,
+        _left: super::steam::Touch,
+        _right: super::steam::Touch,
+        _gyro: Option<([f32; 3], u64)>,
+        _accelerometer: Option<([f32; 3], u64)>,
+    ) -> super::steam::Input {
+        panic!("ThreadPadBackend::steam_input must be implemented by the backend")
+    }
+    fn rumble_gamepad_backend(&self, _handle: Gamepad, _low: u16, _high: u16, _duration_ms: u32) -> bool { false }
+    fn error_message(&self) -> String { "backend error".into() }
+    fn remove_sensor_watch(&self) {}
+    fn quit_sdl(&self) {}
+}
+
+impl ThreadPadBackend for Api {
+    fn update_gamepads_backend(&self) {
+        // SAFETY: SDL is called only on its owner thread.
+        unsafe { (self.update_gamepads)() };
+    }
+    fn list_gamepads(&self) -> Option<Vec<u32>> { self.gamepads() }
+    fn is_gamepad_connected(&self, handle: Gamepad) -> bool {
+        // SAFETY: the handle is owned by this SDL thread.
+        unsafe { (self.gamepad_connected)(handle) }
+    }
+    fn gamepad_name(&self, handle: Gamepad) -> String {
+        // SAFETY: the handle is open on this SDL thread.
+        unsafe { text((self.get_gamepad_name)(handle)) }
+    }
+    fn device_ids(&self, id: u32) -> (u16, u16) {
+        // SAFETY: SDL accepts a currently listed joystick ID.
+        unsafe { ((self.get_gamepad_vendor_for_id)(id), (self.get_gamepad_product_for_id)(id)) }
+    }
+    fn sdl_version(&self) -> c_int { self.version }
+    fn read_raw(&self, handle: Gamepad, steam_left_mapper_enabled: bool) -> Raw {
+        Raw::read(self, handle, steam_left_mapper_enabled)
+    }
+    fn touchpad_count(&self, handle: Gamepad) -> c_int {
+        // SAFETY: the gamepad handle is open on this SDL thread.
+        unsafe { (self.get_num_gamepad_touchpads)(handle) }
+    }
+    fn read_touchpad(&self, handle: Gamepad, index: c_int) -> Result<super::steam::Touch, String> {
+        self.touchpad(handle, index)
+    }
+    fn steam_input(
+        &self,
+        handle: Gamepad,
+        left: super::steam::Touch,
+        right: super::steam::Touch,
+        gyro: Option<([f32; 3], u64)>,
+        accelerometer: Option<([f32; 3], u64)>,
+    ) -> super::steam::Input {
+        Api::steam_input(self, handle, left, right, gyro, accelerometer)
+    }
+    fn rumble_gamepad_backend(&self, handle: Gamepad, low: u16, high: u16, duration_ms: u32) -> bool {
+        // SAFETY: the gamepad handle is open on this SDL thread.
+        unsafe { (self.rumble_gamepad)(handle, low, high, duration_ms) }
+    }
+    fn error_message(&self) -> String { self.error() }
+    fn remove_sensor_watch(&self) {
+        // SAFETY: callback and userdata exactly match the registration.
+        unsafe { (self.remove_event_watch)(sensor_event_watch, std::ptr::null_mut()) };
+    }
+    fn quit_sdl(&self) {
+        // SAFETY: SDL is shut down on the thread that initialized it.
+        unsafe { (self.quit)() };
+    }
+}
+
 /// Close both independent transports without ever treating HID output as the
 /// SDL input handle. Used by disconnect and replacement paths.
 fn close_pad_resources<B: PadLifecycleBackend>(
@@ -1381,8 +1466,8 @@ impl Raw {
 }
 
 /// What the thread keeps across ticks.
-struct Thread<'a> {
-    api: Api,
+struct Thread<'a, B: ThreadPadBackend> {
+    api: B,
     shared: &'a Shared,
     pads: [Option<Pad>; PADS],
     /// Per slot, the changes of its state seen, a pad coming counting as
@@ -1406,7 +1491,7 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
             return;
         }
     };
-    let mut thread = Thread {
+    let mut thread = Thread::<Api> {
         api,
         shared,
         pads: [const { None }; PADS],
@@ -1428,11 +1513,11 @@ fn run(ready: SyncSender<Result<String, String>>, shared: &Shared) {
     }
 }
 
-impl Thread<'_> {
+impl<B: ThreadPadBackend> Thread<'_, B> {
     fn tick(&mut self) {
         pump();
         // SAFETY: SDL's call, on its thread.
-        unsafe { (self.api.update_gamepads)() };
+        self.api.update_gamepads_backend();
         self.plug();
         self.read();
         self.rumble();
@@ -1440,7 +1525,7 @@ impl Thread<'_> {
 
     /// Closes the pads that went, opens those that came.
     fn plug(&mut self) {
-        let Some(listed) = self.api.gamepads() else {
+        let Some(listed) = self.api.list_gamepads() else {
             return;
         };
         for slot in 0..PADS {
@@ -1480,7 +1565,7 @@ impl Thread<'_> {
             };
             let id = pad.id;
             // SAFETY: an open gamepad.
-            let connected = unsafe { (self.api.gamepad_connected)(pad.gamepad) };
+            let connected = self.api.is_gamepad_connected(pad.gamepad);
             if gamepad_lifecycle_action(listed.contains(&id), Some(connected), Instant::now(), Instant::now())
                 == GamepadLifecycleAction::Keep
             {
@@ -1502,43 +1587,42 @@ impl Thread<'_> {
                 return;
             };
             // SAFETY: an id SDL listed.
-            let gamepad = unsafe { (self.api.open_gamepad)(id) };
+            let gamepad = self.api.open_gamepad_handle(id);
             if gamepad.is_null() {
                 tracing::warn!(
                     id,
                     "host pads: SDL did not open a pad, it is left out: {}",
-                    self.api.error()
+                    self.api.error_message()
                 );
                 self.refused.push(id);
                 continue;
             }
             // SAFETY: an open gamepad; its name or null.
-            let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
+            let name = self.api.gamepad_name(gamepad);
             let is_playstation = is_playstation_name(&name);
             // SDL's public VID/PID API is stable since SDL 3.2. Identify Triton
             // by hardware IDs, never by its localized/display name.
-            let vendor = unsafe { (self.api.get_gamepad_vendor_for_id)(id) };
-            let product = unsafe { (self.api.get_gamepad_product_for_id)(id) };
+            let (vendor, product) = self.api.device_ids(id);
             let is_steam = super::steam::is_device(vendor, product);
             tracing::info!(slot, is_playstation, is_steam, vendor = format_args!("{vendor:#06x}"), product = format_args!("{product:#06x}"), "host pads: connected: {name}");
             let steam_mapper_enabled = steam_features_enabled(
-                self.api.version,
+                self.api.sdl_version(),
                 is_steam,
                 self.steam_settings.enabled,
             );
             if is_steam && self.steam_settings.enabled && !steam_mapper_enabled {
                 tracing::warn!(
                     slot,
-                    sdl_version = self.api.version,
+                    sdl_version = self.api.sdl_version(),
                     "Steam Controller extended input requires SDL 3.4.20; keeping ordinary SDL gamepad input enabled"
                 );
             }
             let steam_left_mapper_enabled = steam_mapper_enabled
                 && self.steam_settings.left_touchpad_mapper_enabled();
-            let raw = Raw::read(&self.api, gamepad, steam_left_mapper_enabled);
+            let raw = self.api.read_raw(gamepad, steam_left_mapper_enabled);
             let state = raw.state();
             let haptics_requested = steam_features_enabled(
-                self.api.version,
+                self.api.sdl_version(),
                 is_steam,
                 self.steam_settings.haptics_enabled(),
             );
@@ -1577,7 +1661,7 @@ impl Thread<'_> {
                 None
             };
             if steam_mapper_enabled {
-                let touchpads = unsafe { (self.api.get_num_gamepad_touchpads)(gamepad) };
+                let touchpads = self.api.touchpad_count(gamepad);
                 tracing::info!(slot, touchpads, "Steam Controller 2026 extended input enabled");
             }
             self.pads[slot] = Some(Pad {
@@ -1633,7 +1717,7 @@ impl Thread<'_> {
             let haptics_requested = pad.steam.as_ref()
                 .is_some_and(|steam| steam.settings.haptics_enabled());
             if haptics_reopen_due(haptics_requested, pad.haptics.is_some(), now, pad.haptics_reopen_after) {
-                pad.haptics = self.api.open_haptics(pad.id);
+                pad.haptics = self.api.open_output(pad.id);
                 if pad.haptics.is_some() {
                     pad.haptics_write_warned = false;
                     tracing::info!(slot, "Steam Controller raw HID haptics output handle reopened");
@@ -1647,7 +1731,7 @@ impl Thread<'_> {
             }
             let steam_left_mapper_enabled = pad.steam.as_ref()
                 .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
-            let raw = Raw::read(&self.api, pad.gamepad, steam_left_mapper_enabled);
+            let raw = self.api.read_raw(pad.gamepad, steam_left_mapper_enabled);
             let mut state = raw.state();
             let mut down = raw.down();
             if let Some(steam) = &mut pad.steam {
@@ -1683,7 +1767,7 @@ impl Thread<'_> {
                         tracing::warn!(
                             slot,
                             attempt,
-                            error = %self.api.error(),
+                            error = %self.api.error_message(),
                             "Steam Controller gyro sensor recovery failed; will retry"
                         );
                     }
@@ -1696,7 +1780,7 @@ impl Thread<'_> {
                     sample.and_then(|sample| sample.accelerometer)
                 } else { None };
 
-                let left_sample = self.api.touchpad(pad.gamepad, 0);
+                let left_sample = self.api.read_touchpad(pad.gamepad, 0);
                 let left_update = pad.touchpads[0].update(left_sample, now);
                 if let Some(error) = left_update.error.as_deref() {
                     tracing::warn!(
@@ -1709,7 +1793,7 @@ impl Thread<'_> {
                     tracing::info!(slot, side = "left", "Steam Controller touchpad reads resumed");
                 }
 
-                let right_sample = self.api.touchpad(pad.gamepad, 1);
+                let right_sample = self.api.read_touchpad(pad.gamepad, 1);
                 let right_update = pad.touchpads[1].update(right_sample, now);
                 if let Some(error) = right_update.error.as_deref() {
                     tracing::warn!(
@@ -1824,7 +1908,7 @@ impl Thread<'_> {
             if low != 0 || high != 0 {
                 // SAFETY: the existing gamepad is open on this SDL thread.
                 if !pad.gamepad.is_null() {
-                    unsafe { (self.api.rumble_gamepad)(pad.gamepad, 0, 0, 0) };
+                    self.api.rumble_gamepad_backend(pad.gamepad, 0, 0, 0);
                 }
             }
         }
@@ -1854,7 +1938,7 @@ impl Thread<'_> {
             tracing::warn!(
                 slot,
                 id,
-                error = %self.api.error(),
+                error = %self.api.error_message(),
                 "Steam Controller SDL gamepad reopen failed; retrying after backoff"
             );
             return;
@@ -1862,7 +1946,7 @@ impl Thread<'_> {
 
         let steam_left_mapper_enabled = pad.steam.as_ref()
             .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
-        pad.raw = Raw::read(&self.api, pad.gamepad, steam_left_mapper_enabled);
+        pad.raw = self.api.read_raw(pad.gamepad, steam_left_mapper_enabled);
         pad.state = pad.raw.state();
         pad.touchpads = [TouchpadState::default(), TouchpadState::default()];
         pad.touchpad_reopen_after = now + TOUCHPAD_REOPEN_BACKOFF;
@@ -1936,7 +2020,7 @@ impl Thread<'_> {
             let stop = speeds == (0, 0);
             // SAFETY: an open gamepad.
             let sent = unsafe {
-                (self.api.rumble_gamepad)(
+                self.api.rumble_gamepad_backend(
                     pad.gamepad,
                     low,
                     high,
@@ -1948,7 +2032,7 @@ impl Thread<'_> {
                 tracing::warn!(
                     slot,
                     "host pads: SDL refused a rumble, the pad stays still: {}",
-                    self.api.error()
+                    self.api.error_message()
                 );
             }
             pad.rumble = (!stop).then(|| (request, Instant::now()));
@@ -1960,21 +2044,21 @@ impl Thread<'_> {
         if self.sensor_watch_installed {
             // SAFETY: these are the exact callback and userdata used at registration.
             unsafe {
-                (self.api.remove_event_watch)(sensor_event_watch, std::ptr::null_mut())
+                self.api.remove_sensor_watch()
             };
             self.sensor_watch_installed = false;
         }
         for pad in self.pads.iter_mut().filter_map(Option::take) {
             if let Some(handle) = pad.haptics {
-                self.api.close_haptics(handle);
+                self.api.close_output(handle);
             }
             // SAFETY: an open gamepad, closed once.
             if !pad.gamepad.is_null() {
-                unsafe { (self.api.close_gamepad)(pad.gamepad) };
+                self.api.close_gamepad_handle(pad.gamepad);
             }
         }
         // SAFETY: SDL's call, on the thread that started it.
-        unsafe { (self.api.quit)() };
+        self.api.quit_sdl();
     }
 }
 
@@ -2533,6 +2617,8 @@ mod tests {
         fail_haptics_write: std::cell::Cell<bool>,
         sensor_available: std::cell::Cell<bool>,
         sensor_enable_succeeds: std::cell::Cell<bool>,
+        listed: std::cell::Cell<bool>,
+        input_buttons: std::cell::Cell<u32>,
     }
 
     impl SensorBackend for FakePadLifecycleBackend {
@@ -2590,6 +2676,69 @@ mod tests {
         fn close_gamepad_handle(&self, handle: Gamepad) {
             self.calls.borrow_mut().push(format!("close_gamepad:{}", handle as usize));
         }
+    }
+
+    impl ThreadPadBackend for FakePadLifecycleBackend {
+        fn list_gamepads(&self) -> Option<Vec<u32>> {
+            Some(if self.listed.get() { vec![1] } else { Vec::new() })
+        }
+
+        fn is_gamepad_connected(&self, _handle: Gamepad) -> bool { true }
+
+        fn gamepad_name(&self, _handle: Gamepad) -> String { "Fake gamepad".into() }
+
+        fn device_ids(&self, _id: u32) -> (u16, u16) { (0, 0) }
+
+        fn sdl_version(&self) -> c_int { SDL_REQUIRED_VERSION }
+
+        fn read_raw(&self, _handle: Gamepad, _steam_left_mapper_enabled: bool) -> Raw {
+            Raw { buttons: self.input_buttons.get(), axes: [0; AXES] }
+        }
+
+        fn touchpad_count(&self, _handle: Gamepad) -> c_int { 0 }
+
+        fn rumble_gamepad_backend(&self, _handle: Gamepad, _low: u16, _high: u16, _duration_ms: u32) -> bool {
+            true
+        }
+
+        fn error_message(&self) -> String { "fake SDL error".into() }
+    }
+
+    #[test]
+    fn fake_thread_backend_drives_pad_open_input_read_and_disconnect() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            input_buttons: std::cell::Cell::new(A),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: false,
+        };
+
+        thread.plug();
+        assert!(thread.pads[0].is_some(), "Thread opens a listed pad through the fake backend");
+        assert_eq!(lock(&shared.pads)[0].map(|snapshot| snapshot.state.buttons), Some(A));
+
+        thread.api.input_buttons.set(B);
+        thread.read();
+        assert_eq!(lock(&shared.pads)[0].map(|snapshot| snapshot.state.buttons), Some(B));
+
+        thread.api.listed.set(false);
+        thread.plug();
+        assert!(thread.pads[0].is_none(), "Thread disconnects a pad removed by the backend");
+        assert_eq!(lock(&shared.pads)[0].map(|snapshot| snapshot.id), None);
+        assert_eq!(thread.api.calls.borrow().iter().filter(|call| call.starts_with("close_gamepad:")).count(), 1);
     }
 
     #[test]
