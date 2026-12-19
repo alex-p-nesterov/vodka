@@ -2209,7 +2209,8 @@ mod tests {
         next_handle: usize,
         open_calls: usize,
         close_calls: usize,
-        live_handles: std::collections::HashSet<usize>,
+        owned_handles: std::collections::HashSet<usize>,
+        connected_handles: std::collections::HashSet<usize>,
     }
 
     impl FakeGamepadApi {
@@ -2220,7 +2221,8 @@ mod tests {
             }
             self.next_handle += 1;
             let handle = self.next_handle;
-            assert!(self.live_handles.insert(handle));
+            assert!(self.owned_handles.insert(handle));
+            assert!(self.connected_handles.insert(handle));
             Some(handle)
         }
 
@@ -2229,6 +2231,7 @@ mod tests {
                 self.live_handles.remove(&handle),
                 "a fake SDL gamepad handle must be closed exactly once"
             );
+            self.connected_handles.remove(&handle);
             self.close_calls += 1;
         }
     }
@@ -2240,7 +2243,7 @@ mod tests {
 
     impl FakeGamepadSlot {
         fn tick(&mut self, api: &mut FakeGamepadApi, listed: bool, now: Instant) {
-            let connected = self.handle.map(|handle| api.live_handles.contains(&handle));
+            let connected = self.handle.map(|handle| api.connected_handles.contains(&handle));
             match gamepad_lifecycle_action(listed, connected, now, self.retry_after) {
                 GamepadLifecycleAction::Keep => {}
                 GamepadLifecycleAction::Disconnect => {
@@ -2275,7 +2278,7 @@ mod tests {
         slot.tick(&mut api, false, now);
         assert_eq!(slot.handle, None);
         assert_eq!(api.close_calls, 1);
-        assert!(api.live_handles.is_empty());
+        assert!(api.owned_handles.is_empty());
 
         // Reappearance creates a new SDL handle; it never reuses the closed one.
         slot.tick(&mut api, true, now);
@@ -2329,15 +2332,15 @@ mod tests {
         };
 
         // SDL reports the still-listed device's handle as disconnected.
-        api.live_handles.remove(&handle);
+        api.connected_handles.remove(&handle);
         slot.tick(&mut api, true, now);
         assert!(slot.handle.is_none());
-        assert_eq!(api.close_calls, 0);
-        // The stale native handle is no longer live, so it must not be closed
-        // again by the fake API. The slot is now free for a fresh enumeration.
+        assert_eq!(api.close_calls, 1, "SDL must release the owned handle even after disconnect");
+        assert!(api.owned_handles.is_empty());
+        // A second tick must not close the same handle again.
         slot.tick(&mut api, false, now);
         assert!(slot.handle.is_none());
-        assert_eq!(api.close_calls, 0);
+        assert_eq!(api.close_calls, 1);
     }
 
     #[test]
