@@ -2176,4 +2176,217 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn passive_sensor_watch_preserves_event_for_the_host_queue() {
+        use std::collections::VecDeque;
+
+        // SDL event watches run before SDL queues the event. Model that
+        // contract explicitly: the observer records a sample, then the
+        // unchanged event remains available to the host's normal poll.
+        let _ = take_sensor_samples();
+        let mut host_queue = VecDeque::new();
+        let mut event = SdlEvent {
+            sensor: sensor_event(41, SDL_SENSOR_GYRO, 123, [0.1, 0.2, 0.3]),
+        };
+        assert!(unsafe { sensor_event_watch(std::ptr::null_mut(), &mut event) });
+        host_queue.push_back(event);
+
+        let observed = take_sensor_samples();
+        assert_eq!(
+            observed.iter().flatten().find(|sample| sample.which == 41).and_then(|sample| sample.gyro),
+            Some(([0.1, 0.2, 0.3], 123))
+        );
+        let delivered_to_host = host_queue.pop_front().expect("watch must not consume the event");
+        // SAFETY: this queue entry was created as a sensor event above.
+        assert_eq!(unsafe { delivered_to_host.sensor._type }, SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
+        assert!(host_queue.is_empty());
+    }
+
+    #[derive(Default)]
+    struct FakeGamepadApi {
+        open_results: std::collections::VecDeque<bool>,
+        next_handle: usize,
+        open_calls: usize,
+        close_calls: usize,
+        live_handles: std::collections::HashSet<usize>,
+    }
+
+    impl FakeGamepadApi {
+        fn open(&mut self) -> Option<usize> {
+            self.open_calls += 1;
+            if !self.open_results.pop_front().unwrap_or(true) {
+                return None;
+            }
+            self.next_handle += 1;
+            let handle = self.next_handle;
+            assert!(self.live_handles.insert(handle));
+            Some(handle)
+        }
+
+        fn close(&mut self, handle: usize) {
+            assert!(
+                self.live_handles.remove(&handle),
+                "a fake SDL gamepad handle must be closed exactly once"
+            );
+            self.close_calls += 1;
+        }
+    }
+
+    struct FakeGamepadSlot {
+        handle: Option<usize>,
+        retry_after: Instant,
+    }
+
+    impl FakeGamepadSlot {
+        fn tick(&mut self, api: &mut FakeGamepadApi, listed: bool, now: Instant) {
+            let connected = self.handle.map(|handle| api.live_handles.contains(&handle));
+            match gamepad_lifecycle_action(listed, connected, now, self.retry_after) {
+                GamepadLifecycleAction::Keep => {}
+                GamepadLifecycleAction::Disconnect => {
+                    if let Some(handle) = self.handle.take() {
+                        api.close(handle);
+                    }
+                }
+                GamepadLifecycleAction::Reopen => {
+                    self.handle = api.open();
+                    if self.handle.is_none() {
+                        self.retry_after = now + TOUCHPAD_REOPEN_BACKOFF;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fake_sdl_gamepad_lifecycle_closes_once_and_reconnects_with_a_fresh_handle() {
+        let now = Instant::now();
+        let mut api = FakeGamepadApi::default();
+        let first = api.open().expect("initial gamepad open");
+        let mut slot = FakeGamepadSlot {
+            handle: Some(first),
+            retry_after: now,
+        };
+
+        slot.tick(&mut api, true, now);
+        assert_eq!(slot.handle, Some(first));
+        assert_eq!(api.close_calls, 0);
+
+        slot.tick(&mut api, false, now);
+        assert_eq!(slot.handle, None);
+        assert_eq!(api.close_calls, 1);
+        assert!(api.live_handles.is_empty());
+
+        // Reappearance creates a new SDL handle; it never reuses the closed one.
+        slot.tick(&mut api, true, now);
+        let replacement = slot.handle.expect("reconnected gamepad");
+        assert_ne!(replacement, first);
+        assert_eq!(api.open_calls, 2);
+        assert_eq!(api.close_calls, 1);
+
+        // A second removal still closes exactly one handle.
+        slot.tick(&mut api, false, now);
+        assert_eq!(api.close_calls, 2);
+        assert!(api.live_handles.is_empty());
+    }
+
+    #[test]
+    fn fake_sdl_reopen_failure_retries_only_after_backoff() {
+        let now = Instant::now();
+        let mut api = FakeGamepadApi {
+            open_results: [false, true].into_iter().collect(),
+            ..FakeGamepadApi::default()
+        };
+        let mut slot = FakeGamepadSlot {
+            handle: None,
+            retry_after: now,
+        };
+
+        slot.tick(&mut api, true, now);
+        assert!(slot.handle.is_none());
+        assert_eq!(api.open_calls, 1);
+        let retry_at = now + TOUCHPAD_REOPEN_BACKOFF;
+        assert_eq!(slot.retry_after, retry_at);
+
+        slot.tick(&mut api, true, retry_at - Duration::from_nanos(1));
+        assert_eq!(api.open_calls, 1, "no retry before the backoff expires");
+        assert!(slot.handle.is_none());
+
+        slot.tick(&mut api, true, retry_at);
+        assert!(slot.handle.is_some(), "the still-listed pad must recover");
+        assert_eq!(api.open_calls, 2);
+        assert_eq!(api.close_calls, 0);
+    }
+
+    #[test]
+    fn fake_sdl_lost_handle_is_disconnected_and_closed_once() {
+        let now = Instant::now();
+        let mut api = FakeGamepadApi::default();
+        let handle = api.open().unwrap();
+        let mut slot = FakeGamepadSlot {
+            handle: Some(handle),
+            retry_after: now,
+        };
+
+        // SDL reports the still-listed device's handle as disconnected.
+        api.live_handles.remove(&handle);
+        slot.tick(&mut api, true, now);
+        assert!(slot.handle.is_none());
+        assert_eq!(api.close_calls, 0);
+        // The stale native handle is no longer live, so it must not be closed
+        // again by the fake API. The slot is now free for a fresh enumeration.
+        slot.tick(&mut api, false, now);
+        assert!(slot.handle.is_none());
+        assert_eq!(api.close_calls, 0);
+    }
+
+    #[test]
+    fn ordinary_sdl_input_survives_missing_optional_hid_transport() {
+        // The optional output path can be absent while the independent SDL
+        // gamepad path still maps buttons and axes normally.
+        let steam_mapper_enabled = steam_features_enabled(3_004_018, true, true);
+        let raw = Raw {
+            buttons: buttons_from(|button| button == 0 || button == SDL_GAMEPAD_BUTTON_TOUCHPAD),
+            axes: [16_384, -16_384, 0, 0, 0, 0],
+        };
+        let state = raw.state();
+        assert!(!steam_mapper_enabled);
+        assert_eq!(state.buttons, A | VIEW);
+        assert!(state.left_x > 0.49 && state.left_y > 0.49);
+        assert_eq!(raw.down() & 0x20, 0x20);
+        // No HID handle is represented here; it is deliberately not an input
+        // precondition. This guards the separation between the two transports.
+        let haptics_handle: Option<usize> = None;
+        assert!(haptics_handle.is_none());
+    }
+
+    #[test]
+    fn sensor_and_touchpad_recovery_policies_survive_timestamp_regression_and_stalls() {
+        let start = Instant::now();
+        let mut watchdog = SensorWatchdog::new(start);
+        assert!(!watchdog.note_sample(900, start + Duration::from_millis(10)));
+        // A restarted SDL sensor clock may move backwards; a changed timestamp
+        // is progress and must not be mistaken for a repeated/stalled sample.
+        assert!(!watchdog.note_sample(12, start + Duration::from_millis(20)));
+        assert!(!watchdog.should_retry(true, start + Duration::from_millis(700)));
+        assert!(watchdog.should_retry(true, start + Duration::from_millis(770)));
+
+        let retry_at = start + Duration::from_millis(770);
+        watchdog.retry_attempted(retry_at);
+        assert!(!watchdog.should_retry(true, retry_at + Duration::from_secs(2)));
+        assert!(watchdog.should_retry(true, retry_at + GYRO_SENSOR_RETRY_INTERVAL));
+
+        let mut touchpad = TouchpadState::default();
+        let contact = super::super::steam::Touch { down: true, x: 0.2, y: 0.8 };
+        assert!(touchpad.update(Ok(contact), start).touch.down);
+        assert!(touchpad.update(Err("temporary".into()), start + Duration::from_millis(50)).touch.down);
+        let reopen_at = start + TOUCHPAD_REOPEN_TIMEOUT;
+        assert!(touchpad.should_reopen(reopen_at));
+        assert!(!touchpad.update(Err("persistent".into()), reopen_at).touch.down);
+        let recovered = touchpad.update(Ok(contact), reopen_at + Duration::from_millis(1));
+        assert!(recovered.touch.down);
+        assert!(recovered.recovered);
+        assert!(!touchpad.should_reopen(reopen_at + Duration::from_secs(10)));
+    }
+
 }

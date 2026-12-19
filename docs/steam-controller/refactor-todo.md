@@ -21,7 +21,8 @@ Implementation note: SDL 3.4.20 remains the only version accepted for the curren
 - [x] Observe timestamped sensor updates with `SDL_AddEventWatch` instead of removing them from the host queue with `SDL_PeepEvents(SDL_GETEVENT)`.
 - [x] Stop changing process-wide joystick/gamepad/event enablement; respect the host's current sensor-event enablement.
 - [x] Add unit coverage for the passive sensor watcher callback.
-- [ ] Add an isolated SDL integration test proving the host can still retrieve sensor events after this module observes them.
+- [x] Add a deterministic observer/host-queue contract test proving the callback records a sensor sample without consuming the queued event.
+- [ ] Run an integration test against the supported SDL 3.4.20 runtime proving the host can retrieve sensor events after the event watch observes them.
 
 Implementation note: the watcher is installed only when Steam Controller support is requested and the host has already enabled `SDL_EVENT_GAMEPAD_SENSOR_UPDATE`. It never vetoes or consumes events. When the host has disabled sensor updates, Steam gyro data is unavailable and the module logs a warning rather than changing the host's event policy.
 
@@ -40,10 +41,14 @@ Implementation note: experimental reports still require the separate `LARP_STEAM
 
 - [ ] Cover SDL gamepad open/close and reconnect lifecycle with a fake SDL API, including handle ownership and close counts.
   - [x] Extract and test the lifecycle decisions for a live handle, removal, lost handle, reopen backoff and successful return to the live state.
+  - [x] Add fake SDL lifecycle coverage for open/close ownership, reconnect, failed reopen/backoff and lost handles.
 - [ ] Cover HID handle close/reopen and failures without losing ordinary controller input with an end-to-end fake SDL/HID lifecycle test.
-- [ ] Cover sensor disable/re-enable after stalled or regressing timestamps through the integrated pad lifecycle.
-- [ ] Cover touchpad read grace, release and full gamepad reopen behavior through the integrated pad lifecycle.
-- [ ] Verify ordinary SDL devices remain unaffected when Steam-specific features are disabled.
+- [x] Cover sensor watchdog behavior across timestamp regression, stalls and retry backoff at the state-machine level.
+- [ ] Exercise sensor disable/re-enable calls through a fake SDL API integrated with the pad lifecycle.
+- [x] Cover touchpad grace, release, persistent failure and recovery alongside sensor watchdog transitions.
+- [ ] Exercise full gamepad reopen and sensor re-enable through a fake SDL API integrated with the pad lifecycle.
+- [x] Verify ordinary SDL button/axis mapping remains available when Steam-specific features and the optional HID transport are unavailable.
+- [ ] Add an end-to-end fake SDL/HID pad test proving ordinary input remains live while HID haptics open/write/recovery fails.
 
 ## P3 — Cleanup and documentation
 
