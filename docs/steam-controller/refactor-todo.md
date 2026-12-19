@@ -1,67 +1,75 @@
-# Steam Controller refactor TODO
+# Steam Controller refactor status
 
 Scope: harden the Steam Controller (Triton) integration on branch `0.7.7/steamcontroller/refactor`.
-This checklist tracks source-level work separately from hardware validation. Do not treat CI as proof of physical-device behavior.
 
-## P1 — SDL compatibility boundary
+This page tracks implementation and engineering validation. It deliberately separates deterministic fake-backend tests, real-SDL integration tests, CI and physical hardware reports. Passing one category does not establish the others.
 
-- [x] Do not reject SDL startup solely because its version is not exactly 3.4.20.
-- [x] Keep ordinary SDL gamepad enumeration, buttons, axes and rumble available on other SDL versions.
-- [x] Gate only the Triton-specific mapper, sensor/touchpad interpretation and raw HID haptics on the exact supported SDL version.
-- [x] Emit a diagnostic when a Steam Controller is detected but its extended path is disabled by the SDL version.
-- [x] Add unit coverage for the supported-version gate and for ordinary SDL mapping when the Steam extension is unavailable.
-- [x] Run the Windows HLE test/check workflow against this branch and verify no warnings or regressions (run #125: 344 passed; full checks passed).
+## Implemented: SDL compatibility boundary
 
-Implementation note: SDL 3.4.20 remains the only version accepted for the current Triton-specific mapping. A different version is not assumed compatible with the extended Steam path; it is simply no longer allowed to disable the general SDL backend.
+- [x] Ordinary SDL gamepad startup/input is not rejected solely because the SDL version differs from 3.4.20.
+- [x] Steam-specific Triton features require SDL 3.4.20 or newer.
+- [x] A Steam device detected below the minimum can retain ordinary SDL input while its extended Steam path is disabled with a diagnostic.
+- [x] Unit coverage exercises the minimum-version gate and ordinary SDL mapping when the Steam extension is unavailable.
 
-## P2 — SDL event ownership and isolation
+The version comparison is a minimum check (`version >= 3.4.20`), not an exact-version match. Keep the general SDL backend independent of the Steam-specific minimum.
 
-- [x] Audit process-wide SDL event enablement and queue ownership.
-- [x] Avoid changing event state that can interfere with other SDL consumers in the same process.
-- [x] Observe timestamped sensor updates with `SDL_AddEventWatch` instead of removing them from the host queue with `SDL_PeepEvents(SDL_GETEVENT)`.
-- [x] Stop changing process-wide joystick/gamepad/event enablement; respect the host's current sensor-event enablement.
-- [x] Add unit coverage for the passive sensor watcher callback.
-- [x] Add a deterministic observer/host-queue contract test proving the callback records a sensor sample without consuming the queued event.
-- [ ] Run an integration test against the supported SDL 3.4.20 runtime proving the host can retrieve sensor events after the event watch observes them.
+## Implemented: SDL event ownership
 
-Implementation note: the watcher is installed only when Steam Controller support is requested and the host has already enabled `SDL_EVENT_GAMEPAD_SENSOR_UPDATE`. It never vetoes or consumes events. When the host has disabled sensor updates, Steam gyro data is unavailable and the module logs a warning rather than changing the host's event policy.
+- [x] Observe sensor updates with `SDL_AddEventWatch`.
+- [x] Do not consume host events with `SDL_PeepEvents(SDL_GETEVENT)`.
+- [x] Do not modify process-wide joystick/gamepad/event enablement.
+- [x] Respect the host's existing `SDL_EVENT_GAMEPAD_SENSOR_UPDATE` enablement.
+- [x] Fake observer/queue-contract coverage verifies that observing a sensor event does not consume it.
+- [x] An ignored real-SDL integration test verifies that the event watch captures an injected sensor event while the host can still retrieve it from the SDL queue.
 
-## P2 — HID haptics safety and validation
+The real-SDL test requires `SDL3.dll` and is explicitly ignored in the ordinary unit-test suite. It must be run deliberately against the project-managed runtime; its presence in source is not evidence that it ran in every CI workflow.
 
-- [x] Keep the known/default 0x82 command report as the production path until other report formats are verified on hardware.
-- [x] Gate experimental 0x81, 0x83, 0x84 and 0x85 report formats behind `LARP_STEAM_HAPTICS_EXPERIMENTAL=1`; `LARP_STEAM_HAPTIC_REPORT` alone cannot select them.
-- [x] Close failed HID output handles and retry failed/missing opens with a bounded 2-second backoff; ordinary SDL gamepad input stays on its independent handle.
-- [x] Cover short-write rejection and retry-backoff gating with unit tests.
-- [x] Add fake-HID tests for each missing export, null path/open failures, short-write rejection, close and reopen behavior.
-- [ ] Record physical actuator behavior and the exact device/firmware/transport used.
+## Implemented: HID haptics isolation
 
-Implementation note: experimental reports still require the separate `LARP_STEAM_HAPTICS=1` opt-in. The experimental switch only chooses the report encoder; it does not enable haptics by itself. Fake-HID tests exercise the optional transport boundary; full SDL pad lifecycle/recovery coverage remains a separate outstanding item below.
+- [x] Keep the known/default 0x82 command report as the normal production path.
+- [x] Gate experimental 0x81, 0x83, 0x84 and 0x85 report formats behind `LARP_STEAM_HAPTICS_EXPERIMENTAL=1`; the normal `LARP_STEAM_HAPTICS=1` opt-in is also required to use haptics.
+- [x] Keep HIDAPI exports and the output handle optional.
+- [x] Close failed output handles and retry missing/failed opens with a bounded 2-second backoff.
+- [x] Keep ordinary SDL gamepad input independent of HIDAPI open/write failures.
+- [x] Fake-HID tests cover missing exports, null path/open failures, short-write rejection, close/reopen behavior and retry gating.
 
-## Current backend test seam
+Experimental report formats remain experimental. Fake report-encoding and transport tests do not establish physical actuator behavior or a stable public API.
 
-- Sensor setup/re-arm and HID output now share narrow `SensorBackend` and `HapticsBackend` contracts between production SDL calls and deterministic fake-backend tests. Coverage verifies sensor enable/disable/re-enable, replacement-handle setup, unavailable/failed sensors, HID short-write failure, output-handle close/reopen, and ordinary input independence.
-- Production `Thread::plug`, `Thread::read`, and gamepad recovery use these helpers. The fake tests exercise the exact backend helpers used by those paths, but do not yet instantiate a complete fake `Thread`/`Pad` or SDL event queue. The full end-to-end gamepad/HID lifecycle and real SDL 3.4.20 event-queue integration items below remain open.
+## Implemented: fake lifecycle and recovery coverage
 
-## P2 — Lifecycle and recovery tests
+The fake backend now drives the production `Thread`/pad lifecycle paths rather than testing only isolated policy helpers. Coverage includes:
 
-- [ ] Cover SDL gamepad open/close and reconnect lifecycle with a fake SDL API, including handle ownership and close counts.
-  - [x] Extract and test the lifecycle decisions for a live handle, removal, lost handle, reopen backoff and successful return to the live state.
-  - [x] Add fake SDL lifecycle coverage for open/close ownership, reconnect, failed reopen/backoff and lost handles.
-- [ ] Cover HID handle close/reopen and failures without losing ordinary controller input with an end-to-end fake SDL/HID lifecycle test.
-- [x] Cover sensor watchdog behavior across timestamp regression, stalls and retry backoff at the state-machine level.
-- [ ] Exercise sensor disable/re-enable calls through a fake SDL API integrated with the pad lifecycle.
-- [x] Cover touchpad grace, release, persistent failure and recovery alongside sensor watchdog transitions.
-- [ ] Exercise full gamepad reopen and sensor re-enable through a fake SDL API integrated with the pad lifecycle.
-- [x] Verify ordinary SDL button/axis mapping remains available when Steam-specific features and the optional HID transport are unavailable.
-- [ ] Add an end-to-end fake SDL/HID pad test proving ordinary input remains live while HID haptics open/write/recovery fails.
+- [x] SDL gamepad open, removal, close and reconnect with fresh handles.
+- [x] Lost SDL handle replacement and retention of a live pad when gamepad-list refresh fails.
+- [x] Failed initial open suppression until device removal/reappearance.
+- [x] Failed reopen backoff and recovery.
+- [x] Sensor enable/disable/re-enable calls, unavailable/failed sensor handling and sensor re-arming on a replacement gamepad handle.
+- [x] Gyro stall detection, failed re-enable and later recovery.
+- [x] Touchpad read grace/release, persistent-failure reopen and sensor restoration.
+- [x] Optional HID haptics failure/retry behavior without losing ordinary input.
+- [x] Shutdown closes the SDL input and optional HID output handles exactly once, removes the event watch and calls SDL quit once.
 
-## P3 — Cleanup and documentation
+These are deterministic fake-backend tests. They exercise the thread/pad lifecycle logic but do not emulate the SDL runtime, operating-system device enumeration, actual USB/Bluetooth transports or physical controller behavior.
 
-- [x] Normalize formatting in `haptics.rs`, especially `set_live_mode`.
-- [ ] Keep hardware-reported results clearly separated from automated CI evidence.
-- [ ] Record exact source SHA, SDL runtime version and SDL3.dll SHA-256 for future artifact-based hardware sessions.
+## Remaining engineering validation
+
+- [ ] Run the ignored real-SDL event-watch integration test explicitly against the project-managed SDL runtime in the Windows environment and retain the run evidence.
+- [ ] Run/retain the current Windows CI check and release-build results for the latest source commit. CI verifies build/test behavior, not hardware behavior.
+- [ ] Investigate any remaining lifecycle issues found by real SDL runtime testing; add real-runtime coverage where a fake backend cannot establish the contract.
+
+## Hardware and platform status
+
+| Device / platform | Current evidence |
+|---|---|
+| Steam Controller USB 28DE:1302, Windows x64 | User-reported working |
+| Proteus Puck 28DE:1304, Windows x64 | User-reported working |
+| Nereid 28DE:1305 | Unverified; no Steam Machine hardware available |
+| Native Bluetooth 28DE:1303 | Deliberately excluded |
+| Linux | Support not claimed |
+
+Keep hardware observations explicitly attributed as user-reported until independently reproduced and recorded with source SHA, artifact identity, firmware and SDL runtime version/hash. Do not count CI or fake-backend tests as hardware validation.
 
 ## Upstream boundary
 
-- [ ] Do not create or update an upstream PR without explicit approval.
-- [ ] Do not push this branch or its commits to `skuza-oss/vodka`.
+- Do not create or update an upstream PR without explicit approval.
+- Do not push this branch or its commits to `skuza-oss/vodka`.
