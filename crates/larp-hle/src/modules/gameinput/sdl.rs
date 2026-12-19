@@ -3207,6 +3207,51 @@ mod tests {
     }
 
     #[test]
+    fn fake_thread_stop_closes_both_input_and_optional_haptics_handles_once() {
+        let backend = FakePadLifecycleBackend::default();
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::from_env(),
+            sensor_watch_installed: true,
+        };
+        thread.pads[0] = Some(Pad {
+            id: 1,
+            gamepad: 101usize as Gamepad,
+            name: "Fake Steam Controller".into(),
+            raw: Raw::default(),
+            state: PadState::default(),
+            steam: None,
+            rumble: None,
+            haptics: Some(1001usize as HidDevice),
+            haptics_write_warned: false,
+            haptics_reopen_after: Instant::now(),
+            touchpads: [TouchpadState::default(), TouchpadState::default()],
+            touchpad_reopen_after: Instant::now(),
+        });
+
+        thread.stop();
+        thread.stop();
+
+        assert!(thread.pads.iter().all(Option::is_none));
+        assert_eq!(
+            *thread.api.calls.borrow(),
+            vec!["close_haptics:1001", "close_gamepad:101"],
+            "shutdown must close each independent transport exactly once"
+        );
+        assert_eq!(thread.api.remove_watch_calls.get(), 1);
+        assert_eq!(thread.api.quit_calls.get(), 2);
+    }
+
+    #[test]
     #[ignore = "SDL integration: requires SDL3.dll; run explicitly with --ignored"]
     fn sdl_runtime_event_watch_observes_sensor_event_without_consuming_it() {
         // Unlike the ordinary unit suite, this test must never silently pass
