@@ -3092,7 +3092,10 @@ mod tests {
         assert_ne!(replacement, old_handle, "a lost SDL handle must be replaced");
         assert!(lock(&shared.pads)[0].is_some());
         assert_eq!(thread.api.close_gamepad_count(), 1);
+        assert_eq!(thread.api.open_calls.get(), 2);
 
+        // The replacement handle represents a recovered device.
+        thread.api.connected.set(true);
         thread.plug();
         assert_eq!(thread.api.close_gamepad_count(), 1, "the lost handle is closed exactly once");
         assert_eq!(thread.api.open_calls.get(), 2);
