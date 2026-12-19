@@ -785,6 +785,80 @@ impl HapticsBackend for Api {
     }
 }
 
+
+/// The resource operations needed to replace a live pad. This is deliberately
+/// the same boundary used by the production Thread and lifecycle tests.
+trait PadLifecycleBackend:
+    SensorBackend<Handle = Gamepad> + HapticsBackend<Handle = HidDevice>
+{
+    fn open_gamepad_handle(&self, id: u32) -> Gamepad;
+    fn close_gamepad_handle(&self, handle: Gamepad);
+}
+
+impl PadLifecycleBackend for Api {
+    fn open_gamepad_handle(&self, id: u32) -> Gamepad {
+        // SAFETY: the caller passes an ID currently listed by SDL on its owner thread.
+        unsafe { (self.open_gamepad)(id) }
+    }
+
+    fn close_gamepad_handle(&self, handle: Gamepad) {
+        // SAFETY: the caller passes a live handle owned by this SDL thread.
+        unsafe { (self.close_gamepad)(handle) };
+    }
+}
+
+/// Close both independent transports without ever treating HID output as the
+/// SDL input handle. Used by disconnect and replacement paths.
+fn close_pad_resources<B: PadLifecycleBackend>(
+    backend: &B,
+    gamepad: &mut Gamepad,
+    haptics: &mut Option<HidDevice>,
+) {
+    if let Some(output) = haptics.take() {
+        backend.close_output(output);
+    }
+    let input = std::mem::replace(gamepad, std::ptr::null_mut());
+    if !input.is_null() {
+        backend.close_gamepad_handle(input);
+    }
+}
+
+/// Replace the SDL input handle and rebuild every optional resource attached
+/// to it. A missing HID output collection never prevents input from reopening.
+fn reopen_pad_resources<B: PadLifecycleBackend>(
+    backend: &B,
+    id: u32,
+    gamepad: &mut Gamepad,
+    haptics: &mut Option<HidDevice>,
+    gyro_requested: bool,
+    gyro_was_enabled: bool,
+    accelerometer_requested: bool,
+    accelerometer_was_enabled: bool,
+    haptics_requested: bool,
+) -> Option<(bool, bool)> {
+    close_pad_resources(backend, gamepad, haptics);
+
+    let replacement = backend.open_gamepad_handle(id);
+    if replacement.is_null() {
+        return None;
+    }
+    *gamepad = replacement;
+
+    let gyro_enabled = if gyro_requested {
+        reenable_sensor(backend, replacement, SDL_SENSOR_GYRO, gyro_was_enabled)
+    } else {
+        false
+    };
+    let accelerometer_enabled = if accelerometer_requested {
+        reenable_sensor(backend, replacement, SDL_SENSOR_ACCEL, accelerometer_was_enabled)
+    } else {
+        false
+    };
+    *haptics = open_requested_haptics(backend, haptics_requested, id);
+
+    Some((gyro_enabled, accelerometer_enabled))
+}
+
 fn open_requested_haptics<B: HapticsBackend>(backend: &B, requested: bool, id: u32) -> Option<B::Handle> {
     requested.then(|| backend.open_output(id)).flatten()
 }
@@ -1392,9 +1466,9 @@ impl Thread<'_> {
                     GamepadLifecycleAction::Disconnect => {
                         tracing::info!(slot, "host pads: disconnected while recovering: {name}");
                         let pad = self.pads[slot].take().expect("checked above");
-                        if let Some(handle) = pad.haptics {
-                            self.api.close_haptics(handle);
-                        }
+                        let mut gamepad = pad.gamepad;
+                        let mut haptics = pad.haptics;
+                        close_pad_resources(&self.api, &mut gamepad, &mut haptics);
                         lock(&self.shared.pads)[slot] = None;
                     }
                 }
@@ -1414,13 +1488,9 @@ impl Thread<'_> {
             }
             tracing::info!(slot, "host pads: disconnected: {}", pad.name);
             let pad = self.pads[slot].take().expect("checked above");
-            if let Some(handle) = pad.haptics {
-                self.api.close_haptics(handle);
-            }
-            // SAFETY: the non-null gamepad handle is open and closed once.
-            if !pad.gamepad.is_null() {
-                unsafe { (self.api.close_gamepad)(pad.gamepad) };
-            }
+            let mut gamepad = pad.gamepad;
+            let mut haptics = pad.haptics;
+            close_pad_resources(&self.api, &mut gamepad, &mut haptics);
             lock(&self.shared.pads)[slot] = None;
         }
         self.refused.retain(|id| listed.contains(id));
@@ -1749,9 +1819,6 @@ impl Thread<'_> {
         };
         let id = pad.id;
 
-        if let Some(handle) = pad.haptics.take() {
-            self.api.close_haptics(handle);
-        }
         if let Some((request, _)) = pad.rumble {
             let (low, high) = request.speeds();
             if low != 0 || high != 0 {
@@ -1761,16 +1828,28 @@ impl Thread<'_> {
                 }
             }
         }
-        let old = std::mem::replace(&mut pad.gamepad, std::ptr::null_mut());
-        if !old.is_null() {
-            // SAFETY: this is the open handle being intentionally released before reopening.
-            unsafe { (self.api.close_gamepad)(old) };
-        }
+        let (gyro_requested, gyro_was_enabled, accelerometer_requested, accelerometer_was_enabled) =
+            pad.steam.as_ref().map_or((false, false, false, false), |steam| (
+                steam.gyro_requested,
+                steam.gyro_enabled,
+                steam.accelerometer_requested,
+                steam.accelerometer_enabled,
+            ));
+        let haptics_requested = pad.steam.as_ref()
+            .is_some_and(|steam| steam.settings.haptics_enabled());
         lock(&self.shared.pads)[slot] = None;
 
-        // SAFETY: this is the still-listed joystick ID, opened on SDL's owner thread.
-        let replacement = unsafe { (self.api.open_gamepad)(id) };
-        if replacement.is_null() {
+        let Some((gyro_enabled, accelerometer_enabled)) = reopen_pad_resources(
+            &self.api,
+            id,
+            &mut pad.gamepad,
+            &mut pad.haptics,
+            gyro_requested,
+            gyro_was_enabled,
+            accelerometer_requested,
+            accelerometer_was_enabled,
+            haptics_requested,
+        ) else {
             pad.touchpad_reopen_after = now + TOUCHPAD_REOPEN_BACKOFF;
             tracing::warn!(
                 slot,
@@ -1779,8 +1858,7 @@ impl Thread<'_> {
                 "Steam Controller SDL gamepad reopen failed; retrying after backoff"
             );
             return;
-        }
-        pad.gamepad = replacement;
+        };
 
         let steam_left_mapper_enabled = pad.steam.as_ref()
             .is_some_and(|steam| steam.settings.left_touchpad_mapper_enabled());
@@ -1792,15 +1870,11 @@ impl Thread<'_> {
         if let Some(steam) = &mut pad.steam {
             steam.processor = super::steam::Processor::default();
 
-            steam.gyro_enabled = enable_requested_sensor(&self.api, pad.gamepad, steam.gyro_requested, SDL_SENSOR_GYRO);
+            steam.gyro_enabled = gyro_enabled;
             steam.gyro_watchdog = SensorWatchdog::new(now);
-
-            steam.accelerometer_enabled = enable_requested_sensor(&self.api, pad.gamepad, steam.accelerometer_requested, SDL_SENSOR_ACCEL);
+            steam.accelerometer_enabled = accelerometer_enabled;
         }
 
-        let haptics_requested = pad.steam.as_ref()
-            .is_some_and(|steam| steam.settings.haptics_enabled());
-        pad.haptics = open_requested_haptics(&self.api, haptics_requested, id);
         let haptics_open_failed = haptics_requested && pad.haptics.is_none();
         if haptics_open_failed {
             tracing::warn!(slot, "Steam Controller trackpad haptics could not reopen after input handle recovery; retrying with backoff");
@@ -2449,6 +2523,167 @@ mod tests {
         // precondition. This guards the separation between the two transports.
         let haptics_handle: Option<usize> = None;
         assert!(haptics_handle.is_none());
+    }
+
+    #[derive(Default)]
+    struct FakePadLifecycleBackend {
+        calls: std::cell::RefCell<Vec<String>>,
+        fail_gamepad_open: std::cell::Cell<bool>,
+        fail_haptics_open: std::cell::Cell<bool>,
+        fail_haptics_write: std::cell::Cell<bool>,
+        sensor_available: std::cell::Cell<bool>,
+        sensor_enable_succeeds: std::cell::Cell<bool>,
+    }
+
+    impl SensorBackend for FakePadLifecycleBackend {
+        type Handle = Gamepad;
+
+        fn has_sensor(&self, _handle: Gamepad, sensor: c_int) -> bool {
+            self.calls.borrow_mut().push(format!("has_sensor:{sensor}"));
+            self.sensor_available.get()
+        }
+
+        fn set_sensor_enabled(&self, handle: Gamepad, sensor: c_int, enabled: bool) -> bool {
+            self.calls.borrow_mut().push(format!(
+                "sensor:{}:{sensor}:{enabled}",
+                handle as usize
+            ));
+            !enabled || self.sensor_enable_succeeds.get()
+        }
+    }
+
+    impl HapticsBackend for FakePadLifecycleBackend {
+        type Handle = HidDevice;
+
+        fn open_output(&self, id: u32) -> Option<HidDevice> {
+            self.calls.borrow_mut().push(format!("open_haptics:{id}"));
+            (!self.fail_haptics_open.get()).then_some((id as usize + 1000) as HidDevice)
+        }
+
+        fn close_output(&self, handle: HidDevice) {
+            self.calls.borrow_mut().push(format!("close_haptics:{}", handle as usize));
+        }
+
+        fn write_output(
+            &self,
+            _handle: HidDevice,
+            _side: TritonTrackpadSide,
+            _effect: super::super::steam::HapticEffect,
+            _kind: super::super::steam::HapticReportKind,
+            _script_id: u8,
+        ) -> Result<usize, c_int> {
+            self.calls.borrow_mut().push("write_haptics".into());
+            if self.fail_haptics_write.get() { Err(-1) } else { Ok(4) }
+        }
+    }
+
+    impl PadLifecycleBackend for FakePadLifecycleBackend {
+        fn open_gamepad_handle(&self, id: u32) -> Gamepad {
+            self.calls.borrow_mut().push(format!("open_gamepad:{id}"));
+            if self.fail_gamepad_open.get() {
+                std::ptr::null_mut()
+            } else {
+                (id as usize + 100) as Gamepad
+            }
+        }
+
+        fn close_gamepad_handle(&self, handle: Gamepad) {
+            self.calls.borrow_mut().push(format!("close_gamepad:{}", handle as usize));
+        }
+    }
+
+    #[test]
+    fn fake_pad_lifecycle_reopens_input_sensors_and_optional_haptics_together() {
+        let backend = FakePadLifecycleBackend {
+            sensor_available: std::cell::Cell::new(true),
+            sensor_enable_succeeds: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let mut gamepad = 101usize as Gamepad;
+        let mut haptics = Some(1001usize as HidDevice);
+
+        let enabled = reopen_pad_resources(
+            &backend, 1, &mut gamepad, &mut haptics,
+            true, true, true, true, true,
+        );
+
+        assert_eq!(enabled, Some((true, true)));
+        assert_eq!(gamepad as usize, 101);
+        assert_eq!(haptics.map(|handle| handle as usize), Some(1001));
+        assert_eq!(
+            *backend.calls.borrow(),
+            vec![
+                "close_haptics:1001",
+                "close_gamepad:101",
+                "open_gamepad:1",
+                "has_sensor:2",
+                "sensor:101:2:false",
+                "has_sensor:2",
+                "sensor:101:2:true",
+                "has_sensor:1",
+                "sensor:101:1:false",
+                "has_sensor:1",
+                "sensor:101:1:true",
+                "open_haptics:1",
+            ]
+        );
+
+        // A failed optional output write closes only HID. The input handle
+        // remains available and can still be used by the caller.
+        backend.fail_haptics_write.set(true);
+        let input_before = gamepad;
+        let mut output = haptics;
+        assert!(write_haptics_or_close(
+            &backend, &mut output, TritonTrackpadSide::Left,
+            super::super::steam::HapticEffect { command: 1, gain_db: 0 },
+            super::super::steam::HapticReportKind::Command, 0,
+        ).is_err());
+        assert!(output.is_none());
+        assert_eq!(gamepad, input_before);
+    }
+
+    #[test]
+    fn fake_pad_lifecycle_keeps_input_when_haptics_are_absent_and_retries_gamepad() {
+        let backend = FakePadLifecycleBackend {
+            sensor_available: std::cell::Cell::new(true),
+            sensor_enable_succeeds: std::cell::Cell::new(true),
+            fail_haptics_open: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let mut gamepad = std::ptr::null_mut();
+        let mut haptics = None;
+        let enabled = reopen_pad_resources(
+            &backend, 7, &mut gamepad, &mut haptics,
+            true, false, false, false, true,
+        );
+        assert_eq!(enabled, Some((true, false)));
+        assert!(!gamepad.is_null());
+        assert!(haptics.is_none());
+
+        backend.fail_gamepad_open.set(true);
+        let failed = reopen_pad_resources(
+            &backend, 7, &mut gamepad, &mut haptics,
+            true, true, false, false, true,
+        );
+        assert_eq!(failed, None);
+        assert!(gamepad.is_null());
+        assert!(haptics.is_none());
+        assert!(backend.calls.borrow().iter().any(|call| call == "close_gamepad:107"));
+    }
+
+    #[test]
+    fn fake_pad_disconnect_closes_each_transport_once() {
+        let backend = FakePadLifecycleBackend::default();
+        let mut gamepad = 111usize as Gamepad;
+        let mut haptics = Some(1011usize as HidDevice);
+        close_pad_resources(&backend, &mut gamepad, &mut haptics);
+        close_pad_resources(&backend, &mut gamepad, &mut haptics);
+        assert!(gamepad.is_null());
+        assert!(haptics.is_none());
+        assert_eq!(
+            *backend.calls.borrow(),
+            vec!["close_haptics:1011", "close_gamepad:111"]
+        );
     }
 
     #[derive(Default)]
