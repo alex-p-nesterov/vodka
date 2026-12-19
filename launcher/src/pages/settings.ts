@@ -381,7 +381,7 @@ function drawSettingsTabContent(): void {
   const preset = top && !prevRow ? (sameView && el('row-info')?.dataset.preset) || 'current' : undefined
   drawGraphicsTop(fit, top)
   const selected = replaceSettingsRows(host, fragment, fallback)
-  restoreSteamControllerSelection()
+  if (typeof restoreSteamControllerSelection === 'function') restoreSteamControllerSelection()
   syncSettingsCounts()
   if (preset) showPreset(preset === 'custom' ? undefined : preset)
   else showRow(selected)
