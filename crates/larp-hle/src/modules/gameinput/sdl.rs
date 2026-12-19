@@ -2616,6 +2616,7 @@ mod tests {
         fail_list_update: std::cell::Cell<bool>,
         connected: std::cell::Cell<bool>,
         open_calls: std::cell::Cell<usize>,
+        next_gamepad_handle: std::cell::Cell<usize>,
         remove_watch_calls: std::cell::Cell<usize>,
         quit_calls: std::cell::Cell<usize>,
         input_buttons: std::cell::Cell<u32>,
@@ -2676,7 +2677,9 @@ mod tests {
             if self.fail_gamepad_open.get() {
                 std::ptr::null_mut()
             } else {
-                (id as usize + 100) as Gamepad
+                let generation = self.next_gamepad_handle.get();
+                self.next_gamepad_handle.set(generation + 1);
+                (id as usize + 100 + generation) as Gamepad
             }
         }
 
@@ -3011,6 +3014,7 @@ mod tests {
         thread.plug();
         let replacement = thread.pads[0].as_ref().unwrap().gamepad;
         assert!(!replacement.is_null());
+        assert_ne!(replacement, first, "reappearance must produce a fresh fake SDL handle");
         assert_eq!(thread.api.open_calls.get(), 2);
         assert_eq!(thread.api.close_gamepad_count(), 1);
     }
