@@ -141,6 +141,16 @@ pub(super) struct Settings {
 }
 
 impl Settings {
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        let mut settings = Self::from_env();
+        settings.enabled = true;
+        settings.gyro_enabled = true;
+        settings.accelerometer_enabled = true;
+        settings.haptics_enabled = true;
+        settings
+    }
+
     pub fn from_env() -> Self {
         Self {
             enabled: enabled(),
