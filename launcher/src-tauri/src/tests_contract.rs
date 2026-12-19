@@ -106,11 +106,13 @@ fn empty_config_has_the_windows_wire_defaults() {
     }"#,
     )
     .unwrap();
-    assert_eq!(to_value(Config::default()).unwrap(), defaults);
-    assert_eq!(
-        to_value(serde_json::from_str::<Config>("{}").unwrap()).unwrap(),
-        defaults
-    );
+    // Compare the JSON wire representation, not serde_json::Value's direct
+    // f32 conversion, which can retain the exact binary float on Windows.
+    let wire = |config: Config| {
+        serde_json::from_slice::<Value>(&serde_json::to_vec(&config).unwrap()).unwrap()
+    };
+    assert_eq!(wire(Config::default()), defaults);
+    assert_eq!(wire(serde_json::from_str::<Config>("{}").unwrap()), defaults);
 }
 
 #[cfg(windows)]
