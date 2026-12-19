@@ -811,31 +811,27 @@ impl PadLifecycleBackend for Api {
 /// Production delegates to SDL; tests can drive the same Thread state machine
 /// without loading SDL or opening real devices.
 trait ThreadPadBackend: PadLifecycleBackend {
-    fn update_gamepads_backend(&self) {}
-    fn list_gamepads(&self) -> Option<Vec<u32>> { None }
-    fn is_gamepad_connected(&self, _handle: Gamepad) -> bool { false }
-    fn gamepad_name(&self, _handle: Gamepad) -> String { String::new() }
-    fn device_ids(&self, _id: u32) -> (u16, u16) { (0, 0) }
-    fn sdl_version(&self) -> c_int { 0 }
-    fn read_raw(&self, _handle: Gamepad, _steam_left_mapper_enabled: bool) -> Raw { Raw::default() }
-    fn touchpad_count(&self, _handle: Gamepad) -> c_int { 0 }
-    fn read_touchpad(&self, _handle: Gamepad, _index: c_int) -> Result<super::steam::Touch, String> {
-        Err("fake backend does not provide touchpad input".into())
-    }
+    fn update_gamepads_backend(&self) ;
+    fn list_gamepads(&self) -> Option<Vec<u32>> ;
+    fn is_gamepad_connected(&self, _handle: Gamepad) -> bool ;
+    fn gamepad_name(&self, _handle: Gamepad) -> String ;
+    fn device_ids(&self, _id: u32) -> (u16, u16) ;
+    fn sdl_version(&self) -> c_int ;
+    fn read_raw(&self, _handle: Gamepad, _steam_left_mapper_enabled: bool) -> Raw ;
+    fn touchpad_count(&self, _handle: Gamepad) -> c_int ;
+    fn read_touchpad(&self, _handle: Gamepad, _index: c_int) -> Result<super::steam::Touch, String> ;
     fn steam_input(
         &self,
-        _handle: Gamepad,
-        _left: super::steam::Touch,
-        _right: super::steam::Touch,
-        _gyro: Option<([f32; 3], u64)>,
-        _accelerometer: Option<([f32; 3], u64)>,
-    ) -> super::steam::Input {
-        panic!("ThreadPadBackend::steam_input must be implemented by the backend")
-    }
-    fn rumble_gamepad_backend(&self, _handle: Gamepad, _low: u16, _high: u16, _duration_ms: u32) -> bool { false }
-    fn error_message(&self) -> String { "backend error".into() }
-    fn remove_sensor_watch(&self) {}
-    fn quit_sdl(&self) {}
+        handle: Gamepad,
+        left: super::steam::Touch,
+        right: super::steam::Touch,
+        gyro: Option<([f32; 3], u64)>,
+        accelerometer: Option<([f32; 3], u64)>,
+    ) -> super::steam::Input;
+    fn rumble_gamepad_backend(&self, _handle: Gamepad, _low: u16, _high: u16, _duration_ms: u32) -> bool ;
+    fn error_message(&self) -> String ;
+    fn remove_sensor_watch(&self) ;
+    fn quit_sdl(&self) ;
 }
 
 impl ThreadPadBackend for Api {
@@ -2042,10 +2038,7 @@ impl<B: ThreadPadBackend> Thread<'_, B> {
     /// Closes the pads and releases only this module's SDL event observer.
     fn stop(&mut self) {
         if self.sensor_watch_installed {
-            // SAFETY: these are the exact callback and userdata used at registration.
-            unsafe {
-                self.api.remove_sensor_watch()
-            };
+            self.api.remove_sensor_watch();
             self.sensor_watch_installed = false;
         }
         for pad in self.pads.iter_mut().filter_map(Option::take) {
@@ -2679,6 +2672,8 @@ mod tests {
     }
 
     impl ThreadPadBackend for FakePadLifecycleBackend {
+        fn update_gamepads_backend(&self) {}
+
         fn list_gamepads(&self) -> Option<Vec<u32>> {
             Some(if self.listed.get() { vec![1] } else { Vec::new() })
         }
@@ -2697,11 +2692,26 @@ mod tests {
 
         fn touchpad_count(&self, _handle: Gamepad) -> c_int { 0 }
 
+        fn steam_input(
+            &self,
+            _handle: Gamepad,
+            _left: super::super::steam::Touch,
+            _right: super::super::steam::Touch,
+            _gyro: Option<([f32; 3], u64)>,
+            _accelerometer: Option<([f32; 3], u64)>,
+        ) -> super::super::steam::Input {
+            panic!("Steam input is not used by this ordinary gamepad test")
+        }
+
         fn rumble_gamepad_backend(&self, _handle: Gamepad, _low: u16, _high: u16, _duration_ms: u32) -> bool {
             true
         }
 
         fn error_message(&self) -> String { "fake SDL error".into() }
+
+        fn remove_sensor_watch(&self) {}
+
+        fn quit_sdl(&self) {}
     }
 
     #[test]
