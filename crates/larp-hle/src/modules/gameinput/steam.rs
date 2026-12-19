@@ -146,7 +146,7 @@ impl Settings {
         let mut settings = Self::from_env();
         settings.enabled = true;
         settings.gyro_enabled = true;
-        settings.accelerometer_enabled = true;
+        settings.shake_action = PaddleAction::Gyro;
         settings.haptics_enabled = true;
         settings
     }
