@@ -69,6 +69,7 @@ export interface LaunchOptions {
   dsTriggerStrength: string
   dsLightbar: string
   dsHaptics: boolean
+  steamController: boolean
   steamHaptics: boolean
   steamHapticIntensity: number
   steamGripRumble: boolean
