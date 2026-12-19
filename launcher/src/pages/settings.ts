@@ -20,6 +20,7 @@ import { type Page, views } from '../views'
 import { drawGraphicsTop, showPreset } from './settings/graphics-top'
 import { renderDlssRuntimeCallouts } from './settings/presets'
 import { renderSection } from './settings/rows'
+import { restoreSteamControllerSelection } from './settings/steam-controller'
 import { filterRow, highlighted, searchTerms } from './settings/search'
 import { changedSettings } from './settings/defaults'
 import './settings/settings.css'
@@ -380,6 +381,7 @@ function drawSettingsTabContent(): void {
   const preset = top && !prevRow ? (sameView && el('row-info')?.dataset.preset) || 'current' : undefined
   drawGraphicsTop(fit, top)
   const selected = replaceSettingsRows(host, fragment, fallback)
+  restoreSteamControllerSelection()
   syncSettingsCounts()
   if (preset) showPreset(preset === 'custom' ? undefined : preset)
   else showRow(selected)
