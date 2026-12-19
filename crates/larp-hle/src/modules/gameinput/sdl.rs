@@ -1124,7 +1124,8 @@ enum GamepadLifecycleAction {
 fn gamepad_lifecycle_action(
     listed: bool,
     connected: Option<bool>,
-    reopen_due: bool,
+    now: Instant,
+    retry_after: Instant,
 ) -> GamepadLifecycleAction {
     if !listed {
         return GamepadLifecycleAction::Disconnect;
@@ -1132,7 +1133,7 @@ fn gamepad_lifecycle_action(
     match connected {
         Some(true) => GamepadLifecycleAction::Keep,
         Some(false) => GamepadLifecycleAction::Disconnect,
-        None if reopen_due => GamepadLifecycleAction::Reopen,
+        None if now >= retry_after => GamepadLifecycleAction::Reopen,
         None => GamepadLifecycleAction::Keep,
     }
 }
@@ -1263,7 +1264,8 @@ impl Thread<'_> {
                         gamepad_lifecycle_action(
                             listed.contains(&pad.id),
                             None,
-                            Instant::now() >= pad.touchpad_reopen_after,
+                            Instant::now(),
+                            pad.touchpad_reopen_after,
                         ),
                     )
                 });
@@ -1289,7 +1291,7 @@ impl Thread<'_> {
             let id = pad.id;
             // SAFETY: an open gamepad.
             let connected = unsafe { (self.api.gamepad_connected)(pad.gamepad) };
-            if gamepad_lifecycle_action(listed.contains(&id), Some(connected), false)
+            if gamepad_lifecycle_action(listed.contains(&id), Some(connected), Instant::now(), Instant::now())
                 == GamepadLifecycleAction::Keep
             {
                 continue;
@@ -1839,12 +1841,12 @@ mod tests {
     fn gamepad_lifecycle_keeps_live_handles_and_disconnects_removed_or_lost_pads() {
         use GamepadLifecycleAction::{Disconnect, Keep, Reopen};
 
-        assert_eq!(gamepad_lifecycle_action(true, Some(true), false), Keep);
-        assert_eq!(gamepad_lifecycle_action(false, Some(true), false), Disconnect);
-        assert_eq!(gamepad_lifecycle_action(true, Some(false), false), Disconnect);
-        assert_eq!(gamepad_lifecycle_action(false, None, true), Disconnect);
-        assert_eq!(gamepad_lifecycle_action(true, None, false), Keep);
-        assert_eq!(gamepad_lifecycle_action(true, None, true), Reopen);
+        assert_eq!(gamepad_lifecycle_action(true, Some(true), now, now), Keep);
+        assert_eq!(gamepad_lifecycle_action(false, Some(true), now, now), Disconnect);
+        assert_eq!(gamepad_lifecycle_action(true, Some(false), now, now), Disconnect);
+        assert_eq!(gamepad_lifecycle_action(false, None, now, now), Disconnect);
+        assert_eq!(gamepad_lifecycle_action(true, None, now, now + TOUCHPAD_REOPEN_BACKOFF), Keep);
+        assert_eq!(gamepad_lifecycle_action(true, None, now + TOUCHPAD_REOPEN_BACKOFF, now + TOUCHPAD_REOPEN_BACKOFF), Reopen);
     }
 
     #[test]
@@ -1854,17 +1856,17 @@ mod tests {
         let now = Instant::now();
         let retry_after = now + TOUCHPAD_REOPEN_BACKOFF;
         assert_eq!(
-            gamepad_lifecycle_action(true, None, now >= retry_after),
+            gamepad_lifecycle_action(true, None, now, retry_after),
             Keep,
             "a failed reopen must leave the slot pending during backoff"
         );
         assert_eq!(
-            gamepad_lifecycle_action(true, None, retry_after >= retry_after),
+            gamepad_lifecycle_action(true, None, retry_after, retry_after),
             Reopen,
             "a still-listed device is retried when its backoff expires"
         );
         assert_eq!(
-            gamepad_lifecycle_action(true, Some(true), true),
+            gamepad_lifecycle_action(true, Some(true), retry_after, retry_after),
             Keep,
             "once the replacement handle exists, the slot returns to the live state"
         );
