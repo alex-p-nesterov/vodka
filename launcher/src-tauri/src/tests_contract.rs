@@ -253,7 +253,9 @@ fn migration_prefers_legacy_sibling_and_persists_repairs() {
         assert_eq!(loaded.launch.subrender_workers, clamped);
         loaded.validate().unwrap();
         let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(saved, to_value(loaded).unwrap());
+        let wire: Value =
+            serde_json::from_slice(&serde_json::to_vec(&loaded).unwrap()).unwrap();
+        assert_eq!(saved, wire);
     }
 }
 
