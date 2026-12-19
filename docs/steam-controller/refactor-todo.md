@@ -38,10 +38,11 @@ Implementation note: experimental reports still require the separate `LARP_STEAM
 
 ## P2 — Lifecycle and recovery tests
 
-- [ ] Cover SDL gamepad open/close and reconnect lifecycle.
-- [ ] Cover HID handle close/reopen and failures without losing ordinary controller input.
-- [ ] Cover sensor disable/re-enable after stalled or regressing timestamps.
-- [ ] Cover touchpad read grace, release and full gamepad reopen behavior.
+- [ ] Cover SDL gamepad open/close and reconnect lifecycle with a fake SDL API, including handle ownership and close counts.
+  - [x] Extract and test the lifecycle decisions for a live handle, removal, lost handle, reopen backoff and successful return to the live state.
+- [ ] Cover HID handle close/reopen and failures without losing ordinary controller input with an end-to-end fake SDL/HID lifecycle test.
+- [ ] Cover sensor disable/re-enable after stalled or regressing timestamps through the integrated pad lifecycle.
+- [ ] Cover touchpad read grace, release and full gamepad reopen behavior through the integrated pad lifecycle.
 - [ ] Verify ordinary SDL devices remain unaffected when Steam-specific features are disabled.
 
 ## P3 — Cleanup and documentation
