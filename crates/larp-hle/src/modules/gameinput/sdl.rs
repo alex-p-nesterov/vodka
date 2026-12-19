@@ -2617,6 +2617,7 @@ mod tests {
         connected: std::cell::Cell<bool>,
         open_calls: std::cell::Cell<usize>,
         next_gamepad_handle: std::cell::Cell<usize>,
+        steam_device: std::cell::Cell<bool>,
         remove_watch_calls: std::cell::Cell<usize>,
         quit_calls: std::cell::Cell<usize>,
         input_buttons: std::cell::Cell<u32>,
@@ -2701,7 +2702,9 @@ mod tests {
 
         fn gamepad_name(&self, _handle: Gamepad) -> String { "Fake gamepad".into() }
 
-        fn device_ids(&self, _id: u32) -> (u16, u16) { (0, 0) }
+        fn device_ids(&self, _id: u32) -> (u16, u16) {
+            if self.steam_device.get() { (0x28DE, 0x1302) } else { (0, 0) }
+        }
 
         fn sdl_version(&self) -> c_int { SDL_REQUIRED_VERSION }
 
@@ -2709,7 +2712,7 @@ mod tests {
             Raw { buttons: self.input_buttons.get(), axes: [0; AXES] }
         }
 
-        fn touchpad_count(&self, _handle: Gamepad) -> c_int { 0 }
+        fn touchpad_count(&self, _handle: Gamepad) -> c_int { if self.steam_device.get() { 2 } else { 0 } }
 
         fn read_touchpad(&self, _handle: Gamepad, _index: c_int) -> Result<super::super::steam::Touch, String> {
             Err("fake gamepad has no touchpad".into())
@@ -2723,7 +2726,7 @@ mod tests {
             _gyro: Option<([f32; 3], u64)>,
             _accelerometer: Option<([f32; 3], u64)>,
         ) -> super::super::steam::Input {
-            panic!("Steam input is not used by this ordinary gamepad test")
+            super::super::steam::Input::default()
         }
 
         fn rumble_gamepad_backend(&self, _handle: Gamepad, _low: u16, _high: u16, _duration_ms: u32) -> bool {
@@ -3226,6 +3229,108 @@ mod tests {
             (api.remove_event_watch)(sensor_event_watch, std::ptr::null_mut());
             (api.quit)();
         }
+    }
+
+    #[test]
+    fn fake_thread_reenables_stalled_gyro_and_recovers_after_failed_reenable() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            connected: std::cell::Cell::new(true),
+            steam_device: std::cell::Cell::new(true),
+            sensor_available: std::cell::Cell::new(true),
+            sensor_enable_succeeds: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::for_test(),
+            sensor_watch_installed: true,
+        };
+        thread.plug();
+        let pad = thread.pads[0].as_mut().unwrap();
+        let steam = pad.steam.as_mut().unwrap();
+        assert!(steam.gyro_requested);
+        assert!(steam.gyro_enabled);
+
+        let now = Instant::now();
+        steam.gyro_watchdog.last_progress_at = now - GYRO_SENSOR_STALL_TIMEOUT - Duration::from_secs(1);
+        steam.gyro_watchdog.retry_after = now - Duration::from_secs(1);
+        thread.read();
+        assert!(thread.pads[0].as_ref().unwrap().steam.as_ref().unwrap().gyro_enabled);
+        assert!(thread.api.calls.borrow().iter().any(|call| call == "sensor:101:2:false"));
+        assert!(thread.api.calls.borrow().iter().any(|call| call == "sensor:101:2:true"));
+
+        thread.api.sensor_enable_succeeds.set(false);
+        let now = Instant::now();
+        let steam = thread.pads[0].as_mut().unwrap().steam.as_mut().unwrap();
+        steam.gyro_watchdog.last_progress_at = now - GYRO_SENSOR_STALL_TIMEOUT - Duration::from_secs(1);
+        steam.gyro_watchdog.retry_after = now - Duration::from_secs(1);
+        thread.read();
+        assert!(!thread.pads[0].as_ref().unwrap().steam.as_ref().unwrap().gyro_enabled);
+
+        thread.api.sensor_enable_succeeds.set(true);
+        let now = Instant::now();
+        let steam = thread.pads[0].as_mut().unwrap().steam.as_mut().unwrap();
+        steam.gyro_watchdog.last_progress_at = now - GYRO_SENSOR_STALL_TIMEOUT - Duration::from_secs(1);
+        steam.gyro_watchdog.retry_after = now - Duration::from_secs(1);
+        thread.read();
+        assert!(thread.pads[0].as_ref().unwrap().steam.as_ref().unwrap().gyro_enabled);
+    }
+
+    #[test]
+    fn fake_thread_reopens_gamepad_after_touchpad_failures_and_restores_sensors() {
+        let backend = FakePadLifecycleBackend {
+            listed: std::cell::Cell::new(true),
+            connected: std::cell::Cell::new(true),
+            steam_device: std::cell::Cell::new(true),
+            sensor_available: std::cell::Cell::new(true),
+            sensor_enable_succeeds: std::cell::Cell::new(true),
+            ..FakePadLifecycleBackend::default()
+        };
+        let shared = Shared {
+            pads: Mutex::new([None; PADS]),
+            rumble: Mutex::new([None; PADS]),
+        };
+        let mut thread = Thread {
+            api: backend,
+            shared: &shared,
+            pads: [const { None }; PADS],
+            changes: [0; PADS],
+            refused: Vec::new(),
+            rumble_refused: false,
+            steam_settings: super::super::steam::Settings::for_test(),
+            sensor_watch_installed: true,
+        };
+        thread.plug();
+        let first = thread.pads[0].as_ref().unwrap().gamepad;
+        assert!(thread.pads[0].as_ref().unwrap().steam.as_ref().unwrap().accelerometer_enabled);
+
+        let reopen_at = Instant::now() - TOUCHPAD_REOPEN_TIMEOUT - Duration::from_secs(1);
+        let pad = thread.pads[0].as_mut().unwrap();
+        pad.touchpad_reopen_after = Instant::now() - Duration::from_secs(1);
+        for touchpad in &mut pad.touchpads {
+            touchpad.failed_since = Some(reopen_at);
+        }
+
+        thread.read();
+
+        let pad = thread.pads[0].as_ref().unwrap();
+        assert_ne!(pad.gamepad, first, "sustained touchpad failures must replace the SDL handle");
+        assert!(pad.steam.as_ref().unwrap().gyro_enabled);
+        assert!(pad.steam.as_ref().unwrap().accelerometer_enabled);
+        assert_eq!(thread.api.open_calls.get(), 2);
+        let calls = thread.api.calls.borrow();
+        assert!(calls.iter().any(|call| call == "sensor:102:2:true"), "gyro must be restored on the replacement handle");
+        assert!(calls.iter().any(|call| call == "sensor:102:1:true"), "accelerometer must be restored on the replacement handle");
     }
 
 }
