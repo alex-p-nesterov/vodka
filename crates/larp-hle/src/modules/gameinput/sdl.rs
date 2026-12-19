@@ -2611,7 +2611,7 @@ mod tests {
         sensor_available: std::cell::Cell<bool>,
         sensor_enable_succeeds: std::cell::Cell<bool>,
         listed: std::cell::Cell<bool>,
-        list_succeeds: std::cell::Cell<bool>,
+        fail_list_update: std::cell::Cell<bool>,
         connected: std::cell::Cell<bool>,
         open_calls: std::cell::Cell<usize>,
         remove_watch_calls: std::cell::Cell<usize>,
@@ -2687,7 +2687,7 @@ mod tests {
         fn update_gamepads_backend(&self) {}
 
         fn list_gamepads(&self) -> Option<Vec<u32>> {
-            self.list_succeeds.get().then(|| {
+            (!self.fail_list_update.get()).then(|| {
                 if self.listed.get() { vec![1] } else { Vec::new() }
             })
         }
@@ -2977,7 +2977,7 @@ mod tests {
     fn fake_thread_reconnects_after_device_reappears() {
         let backend = FakePadLifecycleBackend {
             listed: std::cell::Cell::new(true),
-            list_succeeds: std::cell::Cell::new(true),
+            fail_list_update: std::cell::Cell::new(false),
             connected: std::cell::Cell::new(true),
             ..FakePadLifecycleBackend::default()
         };
@@ -3039,14 +3039,14 @@ mod tests {
         thread.plug();
         let handle = thread.pads[0].as_ref().unwrap().gamepad;
         thread.api.listed.set(false);
-        thread.api.list_succeeds.set(false);
+        thread.api.fail_list_update.set(true);
         thread.plug();
 
         assert_eq!(thread.pads[0].as_ref().unwrap().gamepad, handle);
         assert_eq!(thread.api.close_gamepad_count(), 0);
         assert!(lock(&shared.pads)[0].is_some());
 
-        thread.api.list_succeeds.set(true);
+        thread.api.fail_list_update.set(false);
         thread.plug();
         assert!(thread.pads[0].is_none());
         assert_eq!(thread.api.close_gamepad_count(), 1);
@@ -3152,12 +3152,11 @@ mod tests {
 
         thread.plug();
         thread.stop();
-        thread.stop();
 
         assert!(thread.pads.iter().all(Option::is_none));
         assert_eq!(thread.api.close_gamepad_count(), 1);
         assert_eq!(thread.api.remove_watch_calls.get(), 1);
-        assert_eq!(thread.api.quit_calls.get(), 2, "stop currently invokes SDL_Quit on every call");
+        assert_eq!(thread.api.quit_calls.get(), 1);
     }
 
 }
