@@ -2169,7 +2169,7 @@ mod tests {
     }
 
     #[test]
-    fn only_sdl_3_4_20_enables_the_steam_controller_extension() {
+    fn sdl_3_4_20_and_newer_enable_the_steam_controller_extension() {
         assert!(supported_sdl_version(3_004_020));
         assert!(!supported_sdl_version(3_004_018));
         assert!(supported_sdl_version(3_004_022));
@@ -2177,8 +2177,8 @@ mod tests {
 
         assert!(steam_features_enabled(3_004_020, true, true));
         assert!(!steam_features_enabled(3_004_018, true, true));
-        assert!(!steam_features_enabled(3_004_022, true, true));
-        assert!(!steam_features_enabled(3_006_000, true, true));
+        assert!(steam_features_enabled(3_004_022, true, true));
+        assert!(steam_features_enabled(3_006_000, true, true));
         assert!(!steam_features_enabled(3_004_020, false, true));
         assert!(!steam_features_enabled(3_004_020, true, false));
     }
