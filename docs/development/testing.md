@@ -1,31 +1,32 @@
 # Verification
 
-Start with a failure that distinguishes the original behavior from the proposed fix. Write down the observed result and an unaffected case. Preserve evidence even when the narrow reproduction is temporary. Keep durable regression coverage for likely recurrences, data loss, queue ordering, compatibility and other high-consequence failures. Use deterministic clocks and synchronization for races.
+Choose checks that exercise the affected paths. A useful regression test distinguishes the original behavior from the proposed fix and includes an unaffected case. Preserve evidence for failures, and keep durable coverage for likely recurrences, data loss, queue ordering, compatibility and other high-consequence behavior. Use deterministic clocks and synchronization for race-sensitive tests.
 
-From the repository root in PowerShell, choose the checks that exercise the affected paths.
+## Common checks
+
+Run commands from the repository root in PowerShell.
 
 | Change | Check |
-| --- | --- |
-| One runtime area | `cargo test --locked -p larp-gpu --lib tile_copy_tests` is an example. Confirm the filter actually runs tests in the target checkout. |
+|---|---|
+| One runtime area | Run the focused Cargo test for the affected crate/module. For example: `cargo test --locked -p larp-gpu --lib tile_copy_tests`. Confirm that the filter actually runs tests in the current checkout. |
 | Runtime and CLI | `./scripts/check.ps1 -Scope Runtime` |
-| Launcher | `./scripts/check.ps1 -Scope Launcher` installs locked dependencies, runs frontend tests and builds the UI before Tauri tests. |
-| Packaging | `./scripts/tests/build-release.ps1` uses temporary fixtures. |
-| Windows release | See [Windows release build](windows-release.md) for the GitHub Actions workflow and the manual packaging command. |
+| Launcher | `./scripts/check.ps1 -Scope Launcher` |
+| Packaging | `./scripts/tests/build-release.ps1` |
 | Agent workflows | `node --test scripts/tests/pr-*.test.mjs evals/*.test.mjs` with Node 24. See [agent evaluations](../../evals/README.md). |
-| Integrated candidate | `./scripts/check.ps1` plus packaging and any relevant hardware checks. |
+| Integrated candidate | `./scripts/check.ps1`, packaging checks and relevant integration/hardware checks. |
 
-## Current Steam Controller candidate evidence (2026-12-18)
+Use the pinned toolchain and locked dependencies. Add `--offline` when dependencies are available. Keep separate Cargo targets per checkout. Check compiler warnings, ignored tests and the identity of the binary actually exercised. Inspect new files as well as tracked diffs.
 
-The current `main` head `e937cedb334911071ca933e26c8bb299beb0d050` was verified directly on 2026-12-18. All three manually dispatched workflows completed successfully against this exact SHA:
+## Integration and hardware evidence
 
-- [Windows Checks](https://github.com/alex-p-nesterov/vodka/actions/runs/50343785432) — passed, including packaging checks, HLE input-mapper tests and runtime/launcher checks.
-- [Linux Checks](https://github.com/alex-p-nesterov/vodka/actions/runs/50343832873) — passed; both `launcher` and `native-launcher` jobs completed successfully, including packaged Tauri launcher smoke tests.
-- [Windows release build](https://github.com/alex-p-nesterov/vodka/actions/runs/50343931239) — passed; build, packaging and artifact upload steps all succeeded.
+For user-facing changes, exercise the real interaction when authorized. For hardware-specific work, state which adapters and transports were exercised and distinguish physical-device results from synthetic tests.
 
-The Windows release artifact `vodka-windows-x64-e937cedb334911071ca933e26c8bb299beb0d050` was uploaded successfully (about 41.5 MB; available until 2027-01-01).
+For SDL-backed code, distinguish:
+- pure mapper/unit tests;
+- fake-backend tests of lifecycle and failure policy;
+- tests against a real SDL runtime;
+- manual physical-device validation.
 
-Use the pinned toolchain and locked dependencies. Add `--offline` when dependencies are available. Keep separate Cargo targets per checkout. Check warnings, ignored tests and the actual binary identity. Check new files separately from tracked diffs.
+A fake backend can verify ownership and recovery decisions but cannot prove SDL ABI compatibility, operating-system device enumeration or physical actuator response. A successful HID write likewise does not prove that an actuator moved.
 
-For a user-facing change walk the real interaction when authorized. Test keyboard, focus, persistence, localized layout and the next action after the change. Use an isolated test profile. For saves, preserve the previous committed version across injected failure and shutdown. For hardware-specific work, report adapters exercised and the limitations of synthetic tests.
-
-A reviewer should be able to reproduce the claim from the PR alone. Include commands, before and after observations, evidence and a short account of what was not tested.
+A reviewer should be able to reproduce claims from the change description. Include the relevant commands, observed results, evidence links where appropriate and a concise account of what was not tested. Do not keep dated CI snapshots, commit-specific status notes or artifact expiration details in this evergreen guide; record those with the corresponding change or release.
