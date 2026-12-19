@@ -108,10 +108,22 @@ import './shell.css'
 import './redesign.css'
 import './brand-dawn.css'
 import { showRow, stepRow } from './pages/settings/selector'
+import { selectSteamControllerControl, setSteamControllerView } from './pages/settings/steam-controller'
 
 function wireEvents(): void {
   app.addEventListener('click', async event => {
     const target = event.target as HTMLElement
+
+    const controllerView = target.closest<HTMLElement>('[data-steam-view]')
+    if (controllerView?.dataset.steamView) {
+      setSteamControllerView(controllerView.dataset.steamView)
+      return
+    }
+    const controllerControl = target.closest<SVGElement>('[data-control]')
+    if (controllerControl?.dataset.control) {
+      selectSteamControllerControl(controllerControl.dataset.control)
+      return
+    }
 
     const profileForm = el('new-profile')
     if (profileForm && !target.closest('#profile-controls')) profileForm.hidden = true
@@ -236,6 +248,14 @@ function wireEvents(): void {
     } catch (error) {
       setNotice(error, true)
     }
+  })
+
+  app.addEventListener('keydown', event => {
+    const target = event.target
+    if (!(target instanceof SVGElement) || !target.matches('[data-control]')) return
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    if (target.dataset.control) selectSteamControllerControl(target.dataset.control)
   })
 
   app.addEventListener('focusout', event => {
