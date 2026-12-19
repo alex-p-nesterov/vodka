@@ -13,6 +13,7 @@ import { renderUiScaleControl } from '../../scale'
 import { state } from '../../state'
 import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
+import { renderSteamControllerMap } from './steam-controller'
 import { renderLauncherRows } from '../settings-launcher-rows'
 import { renderPresetRow, consoleField, renderConsoleProfileControl } from './presets'
 import type { Section } from './sections'
@@ -129,7 +130,7 @@ function group(label: string, contents: string): string {
 export function renderSection(section: Section, filtering: boolean): string {
   switch (section.id) {
     case 'controls':
-      return renderKeybindsTab(false) + group('Controller', fields(groups.controls![2][1])) + group('Steam Controller 2026', fields(groups.controls![3][1]))
+      return renderKeybindsTab(false) + group('Controller', fields(groups.controls![2][1])) + renderSteamControllerMap()
     case 'keybinds':
       return renderKeybindsTab()
     case 'launcher':
