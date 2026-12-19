@@ -1,4 +1,4 @@
-import { keybindGroups, settingsTabs } from '../../controls'
+import { keybindGroups, settingsTabs, steamControllerFields } from '../../controls'
 import type { Definition, SettingsTab } from '../../types'
 
 export type Section = { id: SettingsTab; label: string; keys: string[] }
@@ -27,6 +27,7 @@ export const groups: Partial<Record<SettingsTab, Group[]>> = {
     ['Mouse', ['nativeAim', 'aimSensitivity', 'sensitivity', 'invertY', 'menuMouse', 'wheelWeaponSwitch']],
     ['Keyboard', ['keybinds', 'prompts', 'nativeActions', 'autoPadLayout', 'keyboardDriving', 'vehicleAutoCenter', 'sprintMode']],
     ['Controller', ['dsInput', 'dsTriggers', 'dsTriggerStrength', 'dsHaptics', 'dsLightbar', 'left_stick_sensitivity', 'left_stick_curve', 'right_stick_sensitivity', 'right_stick_curve']],
+    ['Steam Controller', steamControllerFields],
   ],
   game: [
     ['General', ['gameLanguage', 'skipIntro']],
