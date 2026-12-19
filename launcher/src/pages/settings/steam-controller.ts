@@ -83,7 +83,10 @@ export function setSteamControllerView(view: string): void {
   document.querySelectorAll<HTMLButtonElement>('[data-steam-view]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.steamView === view))
   })
-  document.querySelectorAll<SVGElement>('.steam-controller-view .control.selected').forEach(node => node.classList.remove('selected'))
+  document.querySelectorAll<SVGElement>('.steam-controller-view .control.selected').forEach(node => {
+    node.classList.remove('selected')
+    node.setAttribute('aria-pressed', 'false')
+  })
   const name = document.getElementById('steam-controller-selected-name')
   const meta = document.getElementById('steam-controller-selected-meta')
   const settings = document.getElementById('steam-controller-control-settings')
@@ -96,8 +99,12 @@ export function selectSteamControllerControl(control: string): void {
   selectedControl = control
   const selected = document.querySelector<SVGElement>(`[data-control="${CSS.escape(control)}"]`)
   if (!selected || !selected.closest('.steam-controller-config')) return
-  document.querySelectorAll<SVGElement>('.steam-controller-config .control.selected').forEach(node => node.classList.remove('selected'))
+  document.querySelectorAll<SVGElement>('.steam-controller-config .control.selected').forEach(node => {
+    node.classList.remove('selected')
+    node.setAttribute('aria-pressed', 'false')
+  })
   selected.classList.add('selected')
+  selected.setAttribute('aria-pressed', 'true')
 
   const name = selected.dataset.name || controlNames[control] || control
   const keys = controlSettings[control] ?? []
