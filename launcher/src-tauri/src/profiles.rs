@@ -560,10 +560,9 @@ mod tests {
         export(Config::default(), &path).unwrap();
         let file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(file["name"], "Default");
-        assert_eq!(
-            file["launch"],
-            serde_json::to_value(crate::config::LaunchOptions::default()).unwrap()
-        );
+        let exported_launch: LaunchOptions =
+            serde_json::from_value(file["launch"].clone()).unwrap();
+        assert_eq!(exported_launch, LaunchOptions::default());
         assert_eq!(file["settings"], serde_json::json!({}));
         let path = root.path().join("Default.json");
         let (config, values) = edit(root.path(), Config::default(), Action::Import(path)).unwrap();
@@ -578,6 +577,7 @@ mod tests {
         let base = root.path();
         let mut config = Config::default();
         config.paths.data_dir = base.join("data");
+        config.paths.cache_dir = base.join("cache");
         let (mut config, _) = edit(base, config, Action::Create("Quality".into())).unwrap();
         config.launch.vsync = true;
         settings::atomic_write(
@@ -711,7 +711,8 @@ mod tests {
     fn names_are_trimmed_unique_and_default_is_protected() {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
-        let config = Config::default();
+        let mut config = Config::default();
+        config.paths.cache_dir = base.join("cache");
         assert!(edit(base, config.clone(), Action::Rename("Other".into())).is_err());
         let (config, _) = edit(base, config, Action::Create("  Éco ".into())).unwrap();
         assert_eq!(config.active_profile, "Éco");
