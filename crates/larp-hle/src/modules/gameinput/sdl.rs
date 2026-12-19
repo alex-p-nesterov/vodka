@@ -2343,6 +2343,38 @@ mod tests {
     }
 
     #[test]
+    fn sensor_sample_buffer_keeps_one_entry_per_device_and_does_not_evict_when_full() {
+        let mut samples = [None; PADS];
+        for id in 1..=PADS as u32 {
+            retain_latest_sensor_sample(
+                &mut samples,
+                sensor_event(id, SDL_SENSOR_GYRO, id as u64, [id as f32, 0.0, 0.0]),
+            );
+        }
+        assert!(samples.iter().all(Option::is_some));
+
+        let original = samples[0].unwrap();
+        retain_latest_sensor_sample(
+            &mut samples,
+            sensor_event(1, SDL_SENSOR_GYRO, 99, [99.0, 0.0, 0.0]),
+        );
+        assert_eq!(samples[0].unwrap().gyro, Some(([99.0, 0.0, 0.0], 99)));
+
+        retain_latest_sensor_sample(
+            &mut samples,
+            sensor_event((PADS + 1) as u32, SDL_SENSOR_GYRO, 100, [100.0, 0.0, 0.0]),
+        );
+        assert_eq!(samples[0].unwrap().which, original.which);
+        assert_eq!(samples[1..].iter().flatten().count(), PADS - 1);
+        assert!(samples.iter().flatten().all(|sample| sample.which <= PADS as u32));
+    }
+
+    #[test]
+    fn null_event_watch_pointer_is_ignored_without_panicking() {
+        assert!(unsafe { sensor_event_watch(std::ptr::null_mut(), std::ptr::null_mut()) });
+    }
+
+    #[test]
     fn gyro_and_accelerometer_samples_are_kept_independently_per_device() {
         let mut samples = [None; PADS];
         retain_latest_sensor_sample(&mut samples, sensor_event(17, SDL_SENSOR_GYRO, 100, [1.0, 0.0, 0.0]));
@@ -3175,37 +3207,56 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "SDL integration: requires SDL3.dll 3.4.20; run explicitly with --ignored"]
     fn sdl_runtime_event_watch_observes_sensor_event_without_consuming_it() {
-        // This is a real SDL integration test when SDL3.dll is available next
-        // to the test executable or through LARP_SDL_PATH. CI environments
-        // without the pinned runtime skip it rather than substituting a queue
-        // simulation (covered separately by the callback unit test).
-        let Ok((api, _path)) = Api::load() else {
-            return;
-        };
-        if !supported_sdl_version(api.version) {
-            return;
-        }
+        // Unlike the ordinary unit suite, this test must never silently pass
+        // because SDL is missing, the wrong version is installed, or the event
+        // is disabled. Run it explicitly in an environment with SDL 3.4.20.
+        let (api, path) = Api::load().unwrap_or_else(|error| {
+            panic!("SDL integration prerequisite failed: {error}")
+        });
+        assert!(
+            supported_sdl_version(api.version),
+            "SDL integration requires exactly 3.4.20; {} reports {}",
+            path.display(),
+            api.version
+        );
 
-        // SAFETY: this test owns SDL initialization and teardown on this test
-        // thread; it does not run concurrently with another SDL integration test.
+        // SAFETY: this ignored integration test owns SDL initialization and
+        // teardown on its test thread. No other test initializes SDL here.
         unsafe {
             (api.set_main_ready)();
-            if !(api.init)(SDL_INIT_GAMEPAD) {
-                return;
-            }
+            assert!( (api.init)(SDL_INIT_GAMEPAD), "SDL_Init failed: {}", api.error());
         }
 
-        if !unsafe { (api.event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE) } {
-            unsafe { (api.quit)() };
-            return;
+        struct SdlTestGuard<'a> {
+            api: &'a Api,
+            watch_installed: bool,
         }
+        impl Drop for SdlTestGuard<'_> {
+            fn drop(&mut self) {
+                // SAFETY: this guard is scoped to the SDL initialization above.
+                unsafe {
+                    if self.watch_installed {
+                        (self.api.remove_event_watch)(sensor_event_watch, std::ptr::null_mut());
+                    }
+                    (self.api.quit)();
+                }
+            }
+        }
+        let mut guard = SdlTestGuard { api: &api, watch_installed: false };
+
+        assert!(
+            unsafe { (api.event_enabled)(SDL_EVENT_GAMEPAD_SENSOR_UPDATE) },
+            "SDL sensor update events must be enabled for the integration test"
+        );
 
         let _ = take_sensor_samples();
         let installed = unsafe {
             (api.add_event_watch)(sensor_event_watch, std::ptr::null_mut())
         };
-        assert!(installed, "SDL must accept the sensor event watch");
+        assert!(installed, "SDL_AddEventWatch failed: {}", api.error());
+        guard.watch_installed = true;
 
         // Drain unrelated startup events before injecting the test event.
         let mut queued = SdlEvent { padding: [0; SDL_EVENT_SIZE] };
@@ -3214,8 +3265,11 @@ mod tests {
         let mut pushed = SdlEvent {
             sensor: sensor_event(0x51A7, SDL_SENSOR_GYRO, 987_654, [0.25, -0.5, 1.0]),
         };
-        let accepted = unsafe { (api.push_event)(&mut pushed) };
-        assert!(accepted, "SDL must queue the enabled sensor event");
+        assert!(
+            unsafe { (api.push_event)(&mut pushed) },
+            "SDL_PushEvent rejected the enabled sensor event: {}",
+            api.error()
+        );
 
         let observed = take_sensor_samples();
         assert_eq!(
@@ -3225,16 +3279,15 @@ mod tests {
         );
 
         let mut delivered = SdlEvent { padding: [0; SDL_EVENT_SIZE] };
-        assert!(unsafe { (api.poll_event)(&mut delivered) }, "the event watch must not consume the host event");
+        assert!(
+            unsafe { (api.poll_event)(&mut delivered) },
+            "the event watch must not consume the host event"
+        );
+        // SAFETY: the pushed event has the sensor-update type and ABI layout.
         let delivered_sensor = unsafe { delivered.sensor };
         assert_eq!(delivered_sensor._type, SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
         assert_eq!(delivered_sensor.which, 0x51A7);
         assert_eq!(delivered_sensor.sensor_timestamp, 987_654);
-
-        unsafe {
-            (api.remove_event_watch)(sensor_event_watch, std::ptr::null_mut());
-            (api.quit)();
-        }
     }
 
     #[test]
