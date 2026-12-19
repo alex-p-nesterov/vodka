@@ -1,57 +1,48 @@
-# Steam Controller (Triton): haptics and output — RC
+# Haptics and output
 
-**Branch:** `main`  
-**Status:** implementation reference for the output paths included in this branch.
+VODKA has two independent Steam Controller output paths: ordinary GameInput rumble and discrete trackpad effects. Their producers, transports and failure behavior differ.
 
-This page describes the two Steam Controller output paths currently implemented in VODKA: general game rumble and discrete trackpad effects. Report layouts are based partly on community reverse-engineering material, not an official Valve application specification.
+## Output paths
 
-**Manual status:** the user confirms that haptic functionality works through both direct USB (28DE:1302) and the Proteus Puck receiver (28DE:1304) on Windows x64, using a build assembled from a release artifact. This includes general game rumble and discrete trackpad effects. Ordinary GameInput rumble and discrete trackpad effects remain separate paths; Nereid is not covered.
-
-## 1. Output inventory
-
-| Output path | Producer | Transport |
+| Output | Producer | Transport |
 |---|---|---|
-| General game rumble | GameInput low/high motor values | SDL `SDL_RumbleGamepad` |
-| Left trackpad click/release | Physical left-pad click edges from the Steam mapper | Triton HIDAPI short report |
-| Right trackpad movement tick | Right-pad slide detector in the Steam mapper | Triton HIDAPI short report |
+| General rumble | GameInput low/high motor values | SDL `SDL_RumbleGamepad` |
+| Left trackpad click/release | Physical left-pad click edges from the mapper | Triton HIDAPI report |
+| Right trackpad movement tick | Right-pad slide detector | Triton HIDAPI report |
 
-## 2. General rumble
+## General rumble
 
-The title's ordinary GameInput rumble callback publishes low/high motor levels to the common VODKA rumble worker. When the selected host source is SDL and the connected pad is a Steam Controller, the Steam settings apply:
+The title's GameInput rumble callback publishes low/high motor levels to the common VODKA rumble worker. For a Steam pad, the mapper gates and scales the values before the SDL call:
 
 `scaled = round(channel × clamp(GripRumbleIntensity, 0, 200) / 100)`
 
-Both values are saturated to the unsigned 16-bit range. **Grip Rumble** off forces both channels to zero. The SDL thread calls `SDL_RumbleGamepad(gamepad, low, high, duration_ms)`; a nonzero request is held for 2000 ms and refreshed after one second while still active. A zero request sends a stop.
+Both values are saturated to the unsigned 16-bit range. **Grip Rumble** off forces both channels to zero. A nonzero request is issued for 2000 ms and refreshed after one second while active. A zero request sends a stop.
 
-The physical actuator mapping of the low/high channels has not been established for every supported transport. Treat them as the general rumble channels, not as verified independent left/right grip motors.
+The physical actuator mapping of the low/high channels has not been established for every transport. Do not interpret the API names as verified left/right grip motors.
 
-The controls are independent of trackpad effects:
-- **Grip Rumble**: gate for ordinary low/high SDL rumble.
-- **Grip Rumble Intensity**: 0–200% scale, default 100%.
+## Discrete trackpad effects
 
-## 3. Discrete trackpad events
+The mapper produces finite semantic events; it does not write protocol bytes.
 
-The mapper returns finite semantic events. It does not write a report itself.
-
-| Event | Producer | Command | Baseline gain |
+| Event | Trigger | Command | Baseline gain |
 |---|---|---:|---:|
-| Left pad physical click pressed | Click edge while left contact is down | `0x02` | -14 dB |
-| Left pad physical click released | Release edge | `0x02` | -14 dB |
-| Right pad moved past threshold and cooldown | Right-pad slide detector | `0x01` | -3 dB |
+| Left pad click pressed | Click edge while left contact is down | `0x02` | -14 dB |
+| Left pad click released | Release edge | `0x02` | -14 dB |
+| Right pad movement tick | Movement threshold and cooldown satisfied | `0x01` | -3 dB |
 
-No event is generated for initial contact, left-pad movement, D-pad sector changes or stationary right-pad contact. Right-pad slide feedback requires at least 0.006 normalized movement from its current anchor and is rate-limited to one event per 16 mapper updates. Events inside the cooldown are dropped, not queued.
+No event is generated for initial contact, left-pad movement, D-pad sector changes or stationary right-pad contact. Right-pad feedback requires at least 0.006 normalized movement from its current anchor and is rate-limited to one event per 16 mapper updates. Events inside the cooldown are dropped, not queued.
 
 The global **Steam Controller Trackpad Haptics** switch is off by default. Internal side gates `LARP_STEAM_LEFT_HAPTICS=0` and `LARP_STEAM_RIGHT_HAPTICS=0` can disable individual event producers.
 
 ### Intensity
 
-**Trackpad Haptic Intensity** ranges from -10% to +100% in 10-point steps. +50% is the neutral point. The mapper converts the deviation from +50% to an amplitude multiplier, converts that multiplier to a rounded dB offset, adds the offset to the event's baseline gain, and clamps the result to the encoder's accepted range (-23..24 dB).
+**Trackpad Haptic Intensity** ranges from -10% to +100% in 10-point steps. +50% is neutral. The mapper converts the deviation from +50% to an amplitude multiplier, converts that multiplier to a rounded dB offset, adds it to the event's baseline gain and clamps the result to -23..24 dB.
 
-This control affects discrete trackpad events only. It does not scale general SDL rumble.
+This setting affects discrete trackpad effects only; it does not scale general SDL rumble.
 
-## 4. Triton short-report transport
+## HIDAPI transport
 
-The SDL adapter opens a second HIDAPI handle using the exact joystick path supplied by SDL. SDL retains the normal input gamepad handle; the additional handle is used for output writes only. It is optional and its absence does not prevent gamepad input.
+The SDL adapter opens an additional HIDAPI handle using the joystick path supplied by SDL. The normal SDL gamepad handle remains the input owner; the HIDAPI handle is output-only and optional.
 
 The default report is `0x82`:
 
@@ -62,46 +53,18 @@ The default report is `0x82`:
 | 2 | Command: tick `1`, click `2` |
 | 3 | Signed gain in dB encoded in one byte |
 
-The 0x82 selector is zero-based. Other Triton message families use different side tables; do not copy selectors between report types.
+The 0x82 side selector is zero-based. Other report families have their own layouts and selector tables; do not reuse selectors across report IDs. See [protocol.md](protocol.md).
 
-For diagnostics, the mapper can also select alternate encoders for discrete trackpad events:
+If HIDAPI exports are unavailable or the output handle cannot be opened, trackpad effects are unavailable but ordinary input and SDL rumble continue. Failed writes are logged and can be retried on a later eligible event. The SDL owner thread closes the handle on disconnect and shutdown.
 
-| Report | Behavior | Side selector |
-|---|---|---|
-| `0x81` | Pulse | Right=0, left=1 |
-| `0x83` | LFO tone: tick 190 Hz/45 ms; click 135 Hz/90 ms | Left=0, right=1 |
-| `0x84` | Sweep: tick 150→320 Hz, click 110→260 Hz, 80 ms | Left=0, right=1 |
-| `0x85` | Script ID 1..16 | Left=0, right=1 |
+A successful `SDL_hid_write` result confirms host-side write acceptance only. It does not prove that an actuator physically responded.
 
-Every report family has its own layout and side table. The `0x83` encoder documented here is the trackpad effect format, with left/right selectors 0/1.
+## Experimental report formats
 
-### Failure handling
+Alternative report encoders are experimental and are disabled unless `LARP_STEAM_HAPTICS_EXPERIMENTAL=1` is explicitly set, in addition to the normal `LARP_STEAM_HAPTICS=1` opt-in. They are not a stable public interface and must not be enabled by default. Their existence in code or fake-backend tests is not evidence of physical hardware validation.
 
-If SDL lacks optional HIDAPI exports or cannot open the output handle, trackpad effects are unavailable and an explanatory warning is logged. Ordinary input and SDL rumble continue. A failed report write is logged once until a later write succeeds; a subsequent eligible event retries the output. The SDL polling thread owns all HIDAPI calls and closes the handle on disconnect/teardown.
+## Validation boundaries
 
-A positive `SDL_hid_write` result is a host-side transport result only. It is not proof of physical actuator response.
+USB (28DE:1302) and Proteus Puck (28DE:1304) haptic functionality is user-reported working on Windows x64. This is a manual hardware report, not a claim that every report variant or physical actuator mapping has been independently verified.
 
-## 5. Verification and release acceptance
-
-The user confirms that haptic functionality is available through both direct USB and the Puck receiver. Focused source tests cover event selection, intensity conversion, report encoding and selected HID write helpers. These are functional reports, not a complete stress/failure matrix or proof for every supported transport.
-
-Remaining acceptance work:
-
-- Exercise general rumble edge cases: low-only, high-only, low+high, stop, feedback mute, Grip Rumble off, and intensity at 0%, 50%, 100% and 200%.
-- Exercise trackpad boundaries: initial-contact and stationary-touch silence, movement threshold/cooldown and minimum/maximum intensity.
-- Exercise failure handling: missing HIDAPI export, failed open/write, retry/recovery and continued ordinary input when trackpad output is unavailable.
-- Exercise lifecycle: unplug/reconnect, application exit, source-target handoff and mute must not leave an actuator running.
-- Nereid (28DE:1305) is the receiver built into Steam Machine (Linux); no Steam Machine is available for this project's testing, so that transport cannot currently be physically validated and remains unverified.
-
-Record the exact device/receiver, firmware, transport, VODKA commit, SDL 3.4.20 DLL SHA-256, observed effect and relevant log output. A successful SDL HIDAPI write is not by itself proof of a physical response. Do not infer a left/right physical actuator mapping from the low/high API parameter names.
-
-See [protocol.md](protocol.md) for report layouts and [implementation.md](implementation.md) for the call sequence. The complete release gate is tracked in [todo.md](todo.md).
-
-## References
-
-- [SDL 3.4.20 release](https://github.com/libsdl-org/SDL/releases/tag/release-3.4.20)
-- [SDL Gamepad API](https://wiki.libsdl.org/SDL3/CategoryGamepad)
-- [SDL HIDAPI](https://wiki.libsdl.org/SDL3/CategoryHIDAPI)
-- [PadForge: Steam Controller haptics internals](https://padforge.org/docs/reference/steam-controller-haptics-internals/)
-- [OpenPuck protocol](https://github.com/safijari/openpuck/blob/main/docs/PROTOCOL.md)
-- [SC2 research haptics protocol](https://github.com/CouchTurtle/sc2-research/blob/main/docs/HAPTICS.md)
+Software tests can validate event selection, intensity conversion, byte encoding and transport failure handling. They cannot establish physical actuator response.
