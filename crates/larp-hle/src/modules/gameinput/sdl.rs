@@ -3210,16 +3210,18 @@ mod tests {
     #[ignore = "SDL integration: requires SDL3.dll 3.4.20; run explicitly with --ignored"]
     fn sdl_runtime_event_watch_observes_sensor_event_without_consuming_it() {
         // Unlike the ordinary unit suite, this test must never silently pass
-        // because SDL is missing, the wrong version is installed, or the event
-        // is disabled. Run it explicitly in an environment with SDL 3.4.20.
+        // because SDL is missing or the event is disabled. Use the same
+        // project-managed SDL runtime as the packaged application; the generic
+        // event-watch path must not require the Steam-specific SDL version.
         let (api, path) = Api::load().unwrap_or_else(|error| {
             panic!("SDL integration prerequisite failed: {error}")
         });
-        assert!(
-            supported_sdl_version(api.version),
-            "SDL integration requires exactly 3.4.20; {} reports {}",
-            path.display(),
-            api.version
+        eprintln!(
+            "Testing SDL {}.{}.{} from {}",
+            api.version / 1_000_000,
+            api.version / 1000 % 1000,
+            api.version % 1000,
+            path.display()
         );
 
         // SAFETY: this ignored integration test owns SDL initialization and
