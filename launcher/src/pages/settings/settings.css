@@ -23,3 +23,43 @@
 .kb-conflict, .kb-conflict .link-btn { color: var(--warn); font-size: 13px; font-weight: 650; }
 .kb-conflict .link-btn { text-decoration: underline; }
 .settings-group .kb-pills { max-inline-size: 280px; }
+
+
+/* Interactive Steam Controller configuration */
+.steam-controller-config { display: grid; gap: 18px; }
+.steam-controller-master { display: grid; gap: 5px; }
+.steam-controller-master > .setting-desc { margin: 0 0 0 2px; }
+.steam-controller-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr); gap: 14px; align-items: start; }
+.steam-controller-stage, .steam-controller-inspector {
+  min-width: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface);
+}
+.steam-controller-stage { padding: 12px; }
+.steam-controller-views { display: flex; gap: 5px; padding: 4px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.steam-controller-views .view-tab { flex: 1; border: 0; border-radius: var(--r-xs); padding: 8px 5px; color: var(--muted); background: transparent; cursor: pointer; }
+.steam-controller-views .view-tab:hover { color: var(--fg); background: var(--surface-2); }
+.steam-controller-views .view-tab[aria-pressed="true"] { color: var(--fg); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.steam-controller-drawing { min-width: 0; overflow: hidden; }
+.steam-controller-view[hidden] { display: none; }
+.steam-controller-view .controller { display: block; width: 100%; height: auto; max-height: 430px; }
+.steam-controller-view .controller .control { cursor: pointer; outline: none; }
+.steam-controller-view .controller .control .hit { fill: var(--accent); fill-opacity: .001; stroke: transparent; stroke-width: 3; transition: fill-opacity .14s, stroke .14s, filter .14s; }
+.steam-controller-view .controller .control:hover .hit,
+.steam-controller-view .controller .control:focus .hit { fill-opacity: .19; stroke: var(--accent); filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 55%, transparent)); }
+.steam-controller-view .controller .control.selected .hit { fill-opacity: .3; stroke: var(--accent); filter: drop-shadow(0 0 7px color-mix(in srgb, var(--accent) 65%, transparent)); }
+.steam-controller-view .controller .control text { pointer-events: none; user-select: none; }
+.steam-controller-hint, .steam-controller-selected-meta { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.steam-controller-hint { margin: 8px 2px 0; }
+.steam-controller-inspector { padding: 14px; }
+.steam-controller-inspector h3, .steam-controller-extra h3 { margin: 0 0 5px; font-size: 14px; font-weight: 650; }
+.steam-controller-selected-meta { margin: 0 0 12px; }
+.steam-controller-inspector #steam-controller-control-settings { display: grid; gap: 10px; }
+.steam-controller-inspector .setting-row { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 0; }
+.steam-controller-inspector .setting-control-cell { justify-content: flex-start; }
+.steam-controller-inspector .setting-control-cell.wide { width: 100%; }
+.steam-controller-inspector .setting-control-cell .select-wrap,
+.steam-controller-inspector .setting-control-cell .num-wrap { width: 100%; max-width: 100%; }
+.steam-controller-extra { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .steam-controller-layout { grid-template-columns: minmax(0, 1fr); }
+  .steam-controller-view .controller { max-height: 360px; }
+}
