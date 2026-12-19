@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VAPᴱ — Interactive Controller Map</title>
+<style>
+:root{--bg:#101821;--panel:#171f2a;--panel2:#1d2b3a;--line:#35485a;--line2:#63798a;--text:#e5edf3;--muted:#9aabba;--blue:#66c0f4;--blue2:#2e83b8;--green:#5ba32b;--green2:#78c84d;--orange:#ffc82c;--red:#e46a55;--surface:#dce4e9;--ink:#17232c;--shadow:0 18px 48px #0005}
+*{box-sizing:border-box}html{background:var(--bg)}body{margin:0;color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:radial-gradient(ellipse at 50% -20%,#28435a 0,transparent 58%),var(--bg);min-height:100vh}
+button{font:inherit}.app{max-width:1440px;margin:auto;padding:28px 30px 42px}.header{display:flex;align-items:center;justify-content:space-between;gap:20px;border-bottom:1px solid #ffffff16;padding:0 0 20px}.brand{display:flex;align-items:center;gap:12px}.brandmark{width:42px;height:42px;border:1px solid #5685a4;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#294b65,#182b3b);color:var(--blue);font-size:20px;font-weight:950;font-style:italic;box-shadow:inset 0 1px #ffffff18}.brandname{font-size:22px;font-weight:950;font-style:italic;letter-spacing:-1.3px}.brandname sup{font-size:11px;vertical-align:super;margin-left:1px}.subtitle{font-size:11px;text-transform:uppercase;letter-spacing:.16em;color:var(--muted);margin-top:1px}.header-note{color:var(--muted);font:11px ui-monospace,monospace;text-align:right}.header-note b{color:var(--green2);font-weight:600}
+.intro{display:flex;align-items:end;justify-content:space-between;gap:25px;padding:26px 0 18px}.intro h1{font-size:clamp(24px,3vw,34px);line-height:1.1;letter-spacing:-1.2px;margin:0 0 7px}.intro p{margin:0;color:var(--muted);max-width:720px}.chip{white-space:nowrap;border:1px solid #47627a;background:#1a2c3c;color:#b9d8ec;padding:7px 11px;border-radius:99px;font:10px ui-monospace,monospace;letter-spacing:.08em}
+.layout{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(290px,.78fr);gap:18px;align-items:start}.stage,.sidecard{background:linear-gradient(160deg,#1b2633,#151e28);border:1px solid #3a4b5c;border-radius:18px;box-shadow:var(--shadow)}.stage{overflow:hidden}.stage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid #ffffff13}.stage-head h2{margin:0;font-size:15px;letter-spacing:-.2px}.view-tabs{display:flex;gap:5px;padding:4px;background:#101821;border:1px solid #35485a;border-radius:10px}.view-tab{border:0;border-radius:7px;background:transparent;color:#9eafbf;padding:8px 11px;cursor:pointer;font-size:12px;transition:.18s}.view-tab:hover{color:white;background:#253747}.view-tab[aria-pressed=true]{background:#2b5877;color:white;box-shadow:inset 0 0 0 1px #6ab9e8}.drawing{padding:10px 18px 0;min-height:450px;display:flex;align-items:center;justify-content:center;position:relative;background-image:linear-gradient(#ffffff06 1px,transparent 1px),linear-gradient(90deg,#ffffff06 1px,transparent 1px);background-size:32px 32px}.drawing svg{width:100%;height:auto;max-height:490px;overflow:visible}.view{display:none;width:100%}.view.active{display:block}.stage-foot{display:flex;justify-content:space-between;gap:12px;padding:12px 18px 16px;color:var(--muted);font:10px ui-monospace,monospace}.stage-foot .key{color:#d5e4ef}
+.side{display:grid;gap:14px}.sidecard{padding:17px}.sidecard h3{margin:0 0 11px;font-size:14px}.selected{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #45627a;border-radius:12px;background:#1a3041}.selected-icon{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;background:#2c5876;color:#d8efff;font-size:16px}.selected-label{font-size:14px;font-weight:750}.selected-meta{font:10px ui-monospace,monospace;color:#9bb2c4;margin-top:3px}.help{font-size:11px;color:var(--muted);margin:10px 1px 0}.event-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px}.counter{color:var(--blue);font:10px ui-monospace,monospace}.clear{border:1px solid #45586a;color:#aab8c4;background:transparent;border-radius:7px;padding:5px 8px;font-size:10px;cursor:pointer}.clear:hover{background:#26394a;color:white}.event-log{height:192px;overflow:auto;background:#0f1720;border:1px solid #344655;border-radius:10px;padding:8px}.empty{height:100%;display:grid;place-items:center;color:#728393;font-size:11px;text-align:center}.event{display:grid;grid-template-columns:52px 1fr;gap:8px;padding:7px 5px;border-bottom:1px solid #ffffff0d;font-size:10px}.event:last-child{border-bottom:0}.event time{color:#7995aa;font:10px ui-monospace,monospace}.event b{color:#dceaf4;font-weight:650}.event small{display:block;color:#8092a1;margin-top:2px}.codebox{position:relative;background:#0f1720;border:1px solid #344655;border-radius:10px;padding:11px 12px;color:#a8c0d2;font:10px/1.6 ui-monospace,monospace;overflow:auto;white-space:pre}.copy{position:absolute;right:7px;top:7px;border:1px solid #455c70;background:#1e3040;color:#d8e8f4;border-radius:6px;padding:4px 7px;font-size:9px;cursor:pointer}.legend{display:grid;grid-template-columns:1fr 1fr;gap:8px}.legend-item{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:10px}.dot{width:8px;height:8px;border-radius:50%;background:var(--blue)}.dot.touch{background:#58b7a4}.dot.analog{background:#d2ae6c}.dot.back{background:#d58e61}.dot.grip{background:#98b2c4}
+/* SVG technical illustration */
+.controller .shell{fill:url(#bodyGrad);stroke:#101b24;stroke-width:3}.controller .shell-hi{fill:none;stroke:#ffffff;stroke-width:1.5;opacity:.65}.controller .seam{fill:none;stroke:#627789;stroke-width:1.3;opacity:.55}.controller .detail{fill:none;stroke:#91a5b4;stroke-width:1.2;opacity:.72}.controller .hardware{fill:#344958;stroke:#101b24;stroke-width:2}.controller .hardware-hi{fill:none;stroke:#9cb0bd;stroke-width:1.4;opacity:.65}.controller .label{font:10px ui-monospace,monospace;fill:#547084;letter-spacing:.08em}.controller .control{cursor:pointer;outline:none}.controller .control .hit{fill:#66c0f4;fill-opacity:.001;stroke:transparent;stroke-width:3;transition:fill-opacity .14s,stroke .14s,filter .14s}.controller .control:hover .hit,.controller .control:focus .hit{fill-opacity:.19;stroke:#76d0ff;filter:drop-shadow(0 0 5px #66c0f4aa)}.controller .control.selected .hit{fill-opacity:.28;stroke:#9bddff;filter:drop-shadow(0 0 7px #66c0f4cc)}.controller .control text{pointer-events:none;user-select:none}.controller .glyph{fill:#d8e1e8;font:700 13px system-ui;dominant-baseline:middle;text-anchor:middle}.controller .small-glyph{fill:#d8e1e8;font:700 8px ui-monospace,monospace;dominant-baseline:middle;text-anchor:middle}.controller .touch-surface{fill:#263b4b;stroke:#0c1922;stroke-width:3}.controller .touch-inner{fill:none;stroke:#9aafbd;stroke-width:1;opacity:.55}.controller .stick-cap{fill:url(#capGrad);stroke:#0d1821;stroke-width:3}.controller .stick-ring{fill:none;stroke:#8195a5;stroke-width:2.5}.controller .button-cap{fill:url(#buttonGrad);stroke:#14212b;stroke-width:2.3}.controller .active-mark{fill:#66c0f4}
+.controller .grip-panel{fill:#3f596b;fill-opacity:.32;stroke:#9db1bf;stroke-width:1.2;stroke-opacity:.55}
+.controller .grip-ridge{fill:none;stroke:#c0d0da;stroke-width:1.1;stroke-opacity:.38;stroke-linecap:round}
+.controller .top-button-cap{fill:url(#topButtonGrad);stroke:#101b24;stroke-width:2.2}
+.controller .back-button-cap{fill:url(#backPaddleGrad);stroke:#101b24;stroke-width:2.2}
+.view#view-top .shell{fill:url(#topBodyGrad)}
+.view#view-back .shell{fill:url(#backBodyGrad)}
+.controller .control[data-control^="grip"] .hit{fill:#66c0f4;fill-opacity:.002}
+.controller .control[data-control^="grip"]:hover .hit,.controller .control[data-control^="grip"]:focus .hit{fill-opacity:.2;stroke:#76d0ff}
+
+.controller .control[data-control="touch-left"] .hit,.controller .control[data-control="touch-right"] .hit{rx:18}.controller .control[data-control^="paddle"] .hit{fill:#ffb36b;fill-opacity:.002}.controller .control[data-control^="paddle"]:hover .hit,.controller .control[data-control^="paddle"]:focus .hit{fill:#ffb36b;fill-opacity:.2;stroke:#ffc18c}.controller .control[data-control^="trigger"]:hover .hit,.controller .control[data-control^="bumper"]:hover .hit{fill:#79ca8a;fill-opacity:.2;stroke:#8be09b}
+@media(max-width:980px){.layout{grid-template-columns:1fr}.side{grid-template-columns:1fr 1fr}.sidecard:last-child{grid-column:1/-1}.drawing{min-height:0}.drawing svg{max-height:none}}@media(max-width:640px){.app{padding:17px 12px 28px}.header-note{display:none}.intro{display:block}.chip{display:inline-block;margin-top:13px}.stage-head{align-items:flex-start;flex-direction:column}.view-tabs{width:100%}.view-tab{flex:1;padding:8px 5px}.drawing{padding:14px 5px 0}.stage-foot{font-size:9px}.side{grid-template-columns:1fr}.sidecard:last-child{grid-column:auto}.controller .label{font-size:12px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="header"><div class="brand"><div class="brandmark">V</div><div><div class="brandname">VAP<sup>E</sup></div><div class="subtitle">Controller interaction map · REV 05</div></div></div><div class="header-note">INPUT LAYER <b>● READY</b><br>SVG / POINTER + KEYBOARD EVENTS</div></header>
+<div class="intro"><div><h1>Интерактивная карта контроллера</h1><p>Выбери сторону геймпада и нажимай на элементы. Каждый активный контрол отправляет событие <code>vape:controller-input</code>; USB-C остаётся пассивной деталью.</p></div><span class="chip">VAPᴱ CONTROLLER · 3 VIEWS · REV 05</span></div>
+<div class="layout">
+<main class="stage">
+<div class="stage-head"><h2 id="viewTitle">Лицевая сторона</h2><div class="view-tabs" role="group" aria-label="Сторона контроллера"><button class="view-tab" data-view="front" aria-pressed="true">Лицевая</button><button class="view-tab" data-view="top" aria-pressed="false">Верхняя грань</button><button class="view-tab" data-view="back" aria-pressed="false">Задняя</button></div></div>
+<div class="drawing">
+<!-- FRONT -->
+<div class="view active" id="view-front">
+<svg class="controller" viewBox="0 0 900 510" role="img" aria-label="Лицевая сторона Steam Controller, интерактивная схема">
+<defs><linearGradient id="bodyGrad" x1="0" y1="0" x2="0.2" y2="1"><stop stop-color="#f1f4f5"/><stop offset=".55" stop-color="#cbd5db"/><stop offset="1" stop-color="#9baab4"/></linearGradient><linearGradient id="capGrad" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#697d8b"/><stop offset="1" stop-color="#263946"/></linearGradient><linearGradient id="buttonGrad" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#536b7b"/><stop offset="1" stop-color="#243744"/></linearGradient></defs>
+<path class="shell" d="M146 125 Q170 55 270 54 L630 54 Q730 55 754 125 L828 355 Q850 435 785 455 Q725 474 681 432 L633 406 C620 401 602 390 578 390 H322 C298 390 280 401 267 406 L219 432 Q175 474 115 455 Q50 435 72 355Z"/>
+<path class="shell-hi" d="M151 127Q175 69 271 68H629Q725 69 749 127L817 352Q837 420 780 440Q726 458 690 419L646 394 C628 386 604 374 576 374 H324 C296 374 272 386 254 394 L210 419Q174 458 120 440Q63 420 83 352Z"/>
+<path class="seam" d="M103 340Q230 313 330 332H570Q670 313 797 340"/>
+<path class="seam" d="M190 428C220 404 240 393 260 393C281 371 302 363 324 363H576C598 363 619 371 640 393C660 393 680 404 710 428"/>
+<path class="seam" d="M450 72V348" opacity=".3"/><path class="detail" d="M250 104Q260 88 292 88M650 104Q640 88 608 88"/>
+<!-- Grip panels: visual rubber zones + separate input hit areas -->
+<g class="control" data-control="grip-left" data-name="Левая рукоятка / Grip" data-kind="grip" tabindex="0" role="button" aria-label="Левая зона хвата">
+ <path class="grip-panel" d="M101 354Q91 392 119 420Q145 444 174 424L204 396Q164 406 133 385Q115 372 101 354Z"/>
+ <path class="grip-ridge" d="M111 378Q129 399 151 405M119 366Q140 390 163 395M126 356Q148 379 174 384"/>
+ <path class="hit" d="M98 350Q84 395 116 425Q146 452 180 430L214 393Q169 411 129 383Q111 369 98 350Z"/>
+</g>
+<g class="control" data-control="grip-right" data-name="Правая рукоятка / Grip" data-kind="grip" tabindex="0" role="button" aria-label="Правая зона хвата">
+ <path class="grip-panel" d="M799 354Q809 392 781 420Q755 444 726 424L696 396Q736 406 767 385Q785 372 799 354Z"/>
+ <path class="grip-ridge" d="M789 378Q771 399 749 405M781 366Q760 390 737 395M774 356Q752 379 726 384"/>
+ <path class="hit" d="M802 350Q816 395 784 425Q754 452 720 430L686 393Q731 411 771 383Q789 369 802 350Z"/>
+</g>
+<!-- Dpad -->
+<g transform="translate(-45 0)" aria-label="D-pad visual">
+ <path class="button-cap" d="M189 177h44v-44q0-7 7-7h14q7 0 7 7v44h44q7 0 7 7v14q0 7-7 7h-44v44q0 7-7 7h-14q-7 0-7-7v-44h-44q-7 0-7-7v-14q0-7 7-7Z"/>
+ <path class="hardware-hi" d="M196 182H232Q238 182 238 176V134 M258 134V176Q258 182 264 182H305 M305 200H264Q258 200 258 206V249 M238 249V206Q238 200 232 200H196"/>
+</g>
+<g transform="translate(-45 0)" class="control" data-control="dpad-up" data-name="D-pad / Вверх" data-kind="digital" tabindex="0" role="button" aria-label="D-pad вверх"><path class="hit" d="M240 128h14q6 0 6 6v43h-26v-43q0-6 6-6Z"/></g>
+<g transform="translate(-45 0)" class="control" data-control="dpad-down" data-name="D-pad / Вниз" data-kind="digital" tabindex="0" role="button" aria-label="D-pad вниз"><path class="hit" d="M234 201h26v47q0 7-6 7h-14q-6 0-6-7Z"/></g>
+<g transform="translate(-45 0)" class="control" data-control="dpad-left" data-name="D-pad / Влево" data-kind="digital" tabindex="0" role="button" aria-label="D-pad влево"><path class="hit" d="M192 180h40v24h-34q-6 0-6-6v-12q0-6 6-6Z"/></g>
+<g transform="translate(-45 0)" class="control" data-control="dpad-right" data-name="D-pad / Вправо" data-kind="digital" tabindex="0" role="button" aria-label="D-pad вправо"><path class="hit" d="M264 180h40q6 0 6 6v12q0 6-6 6h-40Z"/></g>
+<!-- Touchpads -->
+<g class="control" data-control="touch-left" data-name="Левый квадратный тачпад" data-kind="touch" tabindex="0" role="button" aria-label="Левый квадратный тачпад">
+<rect class="hit" x="264" y="254" width="132" height="132" rx="23" transform="rotate(5 330 320)"/><rect class="touch-surface" x="271" y="261" width="118" height="118" rx="20" transform="rotate(5 330 320)"/><rect class="touch-inner" x="280" y="270" width="100" height="100" rx="16" transform="rotate(5 330 320)"/><path class="hardware-hi" d="M290 281Q330 287 370 288" transform="rotate(5 330 320)"/>
+</g>
+<g class="control" data-control="touch-right" data-name="Правый квадратный тачпад" data-kind="touch" tabindex="0" role="button" aria-label="Правый квадратный тачпад">
+<rect class="hit" x="504" y="254" width="132" height="132" rx="23" transform="rotate(-5 570 320)"/><rect class="touch-surface" x="511" y="261" width="118" height="118" rx="20" transform="rotate(-5 570 320)"/><rect class="touch-inner" x="520" y="270" width="100" height="100" rx="16" transform="rotate(-5 570 320)"/><path class="hardware-hi" d="M610 281Q570 287 530 288" transform="rotate(-5 570 320)"/>
+</g>
+<!-- Sticks -->
+<g class="control" data-control="stick-left" data-name="Левый стик (нажатие L3)" data-kind="analog" tabindex="0" role="button" aria-label="Левый стик">
+<circle class="hit" cx="334" cy="218" r="58"/><circle class="stick-ring" cx="334" cy="218" r="48"/><circle class="stick-cap" cx="334" cy="218" r="39"/><circle class="hardware-hi" cx="334" cy="218" r="30"/>
+</g>
+<g class="control" data-control="stick-right" data-name="Правый стик (нажатие R3)" data-kind="analog" tabindex="0" role="button" aria-label="Правый стик">
+<circle class="hit" cx="566" cy="218" r="58"/><circle class="stick-ring" cx="566" cy="218" r="48"/><circle class="stick-cap" cx="566" cy="218" r="39"/><circle class="hardware-hi" cx="566" cy="218" r="30"/>
+</g>
+<!-- ABXY -->
+<g class="control" data-control="button-y" data-name="Y" data-kind="digital" tabindex="0" role="button" aria-label="Кнопка Y"><circle class="hit" cx="707" cy="143" r="29"/><circle class="button-cap" cx="707" cy="143" r="21"/><text class="glyph" x="707" y="144">Y</text></g>
+<g class="control" data-control="button-x" data-name="X" data-kind="digital" tabindex="0" role="button" aria-label="Кнопка X"><circle class="hit" cx="666" cy="184" r="29"/><circle class="button-cap" cx="666" cy="184" r="21"/><text class="glyph" x="666" y="185">X</text></g>
+<g class="control" data-control="button-b" data-name="B" data-kind="digital" tabindex="0" role="button" aria-label="Кнопка B"><circle class="hit" cx="748" cy="184" r="29"/><circle class="button-cap" cx="748" cy="184" r="21"/><text class="glyph" x="748" y="185">B</text></g>
+<g class="control" data-control="button-a" data-name="A" data-kind="digital" tabindex="0" role="button" aria-label="Кнопка A"><circle class="hit" cx="707" cy="225" r="29"/><circle class="button-cap" cx="707" cy="225" r="21"/><text class="glyph" x="707" y="226">A</text></g>
+<!-- Menu and system -->
+<g class="control" data-control="view" data-name="View / Back" data-kind="digital" tabindex="0" role="button" aria-label="View"><rect class="hit" x="252" y="99" width="54" height="31" rx="12"/><rect class="hardware" x="258" y="105" width="42" height="19" rx="8"/><path class="hardware-hi" d="M269 110h20m-20 8h13"/></g>
+<g class="control" data-control="menu" data-name="Menu / Start" data-kind="digital" tabindex="0" role="button" aria-label="Menu"><rect class="hit" x="594" y="99" width="54" height="31" rx="12"/><rect class="hardware" x="600" y="105" width="42" height="19" rx="8"/><path class="hardware-hi" d="M612 111h18m-18 6h18m-18 6h18"/></g>
+<g class="control" data-control="steam" data-name="Steam / Guide" data-kind="system" tabindex="0" role="button" aria-label="Steam Guide button"><circle class="hit" cx="450" cy="143" r="26"/><circle class="hardware" cx="450" cy="143" r="19"/></g>
+<g class="control" data-control="status-led" data-name="Status LED" data-kind="system" tabindex="0" role="button" aria-label="Индикатор состояния"><circle class="hit" cx="450" cy="87" r="12"/><circle cx="450" cy="87" r="5" fill="#3fa5ce" stroke="#152b3b" stroke-width="2"/><text class="label" x="450" y="65" text-anchor="middle">STATUS</text></g>
+<g class="control" data-control="quick-access" data-name="Quick access / системная кнопка" data-kind="system" tabindex="0" role="button" aria-label="Quick access"><rect class="hit" x="411" y="321" width="78" height="35" rx="15"/><rect class="hardware" x="420" y="328" width="60" height="20" rx="9"/><circle cx="437" cy="338" r="2" fill="#c7d4dc"/><circle cx="450" cy="338" r="2" fill="#c7d4dc"/><circle cx="463" cy="338" r="2" fill="#c7d4dc"/></g>
+<text class="label" x="334" y="286" text-anchor="middle">L3</text><text class="label" x="566" y="286" text-anchor="middle">R3</text>
+</svg></div>
+<!-- TOP / EDGE -->
+<div class="view" id="view-top">
+<svg class="controller" viewBox="0 0 900 410" role="img" aria-label="Верхняя грань контроллера с бамперами, триггерами и USB-C">
+<defs>
+<linearGradient id="topBodyGrad" x1="0" y1="0" x2="0.2" y2="1"><stop stop-color="#f1f4f5"/><stop offset=".55" stop-color="#cbd5db"/><stop offset="1" stop-color="#9baab4"/></linearGradient>
+<linearGradient id="topButtonGrad" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#607887"/><stop offset="1" stop-color="#263946"/></linearGradient>
+</defs>
+<path class="shell" d="M104 150Q130 106 207 98L330 86Q450 72 570 86L693 98Q770 106 796 150L820 240Q833 279 793 300L704 332Q450 367 196 332L107 300Q67 279 80 240Z"/>
+<path class="shell-hi" d="M119 154Q143 119 210 111L333 99Q450 85 567 99L690 111Q757 119 781 154L803 238Q812 267 781 283L697 314Q450 347 203 314L119 283Q88 267 97 238Z"/>
+<path class="seam" d="M125 204Q450 226 775 204M160 285Q450 324 740 285"/>
+<path class="detail" d="M230 107Q210 136 230 166M670 107Q690 136 670 166"/>
+<g class="control" data-control="bumper-left" data-name="Левый бампер (LB)" data-kind="digital" tabindex="0" role="button" aria-label="Левый бампер"><path class="hit" d="M156 105Q178 79 242 78L348 77Q365 77 365 95L360 129Q358 143 342 144L215 151Q177 153 157 136Z"/><path class="top-button-cap" d="M164 109Q185 88 244 87L344 86Q354 86 353 99L350 123Q349 133 337 134L216 142Q183 144 166 130Z"/><path class="hardware-hi" d="M190 111Q251 98 324 100"/><text class="glyph" x="260" y="119">LB</text></g>
+<g class="control" data-control="bumper-right" data-name="Правый бампер (RB)" data-kind="digital" tabindex="0" role="button" aria-label="Правый бампер"><path class="hit" d="M744 105Q722 79 658 78L552 77Q535 77 535 95L540 129Q542 143 558 144L685 151Q723 153 743 136Z"/><path class="top-button-cap" d="M736 109Q715 88 656 87L556 86Q546 86 547 99L550 123Q551 133 563 134L684 142Q717 144 734 130Z"/><path class="hardware-hi" d="M710 111Q649 98 576 100"/><text class="glyph" x="640" y="119">RB</text></g>
+<g class="control" data-control="trigger-left" data-name="Левый триггер (LT)" data-kind="analog" tabindex="0" role="button" aria-label="Левый триггер"><path class="hit" d="M100 171Q111 123 161 123L239 142Q267 151 262 181L250 235Q241 262 210 258L130 239Q88 229 100 171Z"/><path class="hardware" d="M110 174Q121 137 160 137L229 153Q250 159 246 184L236 226Q230 242 208 237L139 222Q101 214 110 174Z"/><path class="hardware-hi" d="M128 174Q146 157 222 175"/><text class="glyph" x="177" y="198">LT</text></g>
+<g class="control" data-control="trigger-right" data-name="Правый триггер (RT)" data-kind="analog" tabindex="0" role="button" aria-label="Правый триггер"><path class="hit" d="M800 171Q789 123 739 123L661 142Q633 151 638 181L650 235Q659 262 690 258L770 239Q812 229 800 171Z"/><path class="hardware" d="M790 174Q779 137 740 137L671 153Q650 159 654 184L664 226Q670 242 692 237L761 222Q799 214 790 174Z"/><path class="hardware-hi" d="M772 174Q754 157 678 175"/><text class="glyph" x="723" y="198">RT</text></g>
+<g class="hardware-port" aria-label="USB-C: физический разъём, не интерактивный элемент" style="pointer-events:none"><rect class="hardware" x="411" y="199" width="78" height="29" rx="13"/><rect x="426" y="207" width="48" height="13" rx="6" fill="#0e1921" stroke="#a4b5c0" stroke-width="1.2"/><text class="label" x="450" y="257" text-anchor="middle">USB-C</text></g>
+<!-- Pairing/service button intentionally omitted from the top-edge view. -->
+<text class="label" x="450" y="38" text-anchor="middle">TOP EDGE / SHOULDER CONTROLS</text>
+<text class="label" x="177" y="278" text-anchor="middle">LEFT GRIP</text><text class="label" x="723" y="278" text-anchor="middle">RIGHT GRIP</text>
+</svg></div>
+<!-- BACK -->
+<div class="view" id="view-back">
+<svg class="controller" viewBox="0 0 900 530" role="img" aria-label="Задняя сторона контроллера с поднятым центральным мостом и четырьмя лепестками">
+<defs>
+<linearGradient id="backBodyGrad" x1="0" y1="0" x2="0.2" y2="1"><stop stop-color="#f1f4f5"/><stop offset=".55" stop-color="#cbd5db"/><stop offset="1" stop-color="#9baab4"/></linearGradient>
+<linearGradient id="backPaddleGrad" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#6c8391"/><stop offset="1" stop-color="#263946"/></linearGradient>
+</defs>
+<path class="shell" d="M145 110Q169 62 273 60H627Q731 62 755 110L820 363Q840 444 780 464Q722 483 678 440L634 399C620 378 603 350 578 350H322C297 350 280 378 266 399L222 440Q178 483 120 464Q60 444 80 363Z"/>
+<path class="shell-hi" d="M159 116Q184 76 274 76H626Q716 76 741 116L805 360Q824 426 774 447Q726 465 688 427L644 387C628 365 605 337 578 337H322C295 337 272 365 256 387L212 427Q174 465 126 447Q76 426 95 360Z"/>
+<path class="seam" d="M450 81V337M132 334Q290 300 450 321Q610 300 768 334M195 410Q236 360 284 354H616Q664 360 705 410"/>
+<!-- Puck / magnetic mounting assembly removed from this revision. -->
+<!-- Paddles -->
+<g class="control" data-control="paddle-left-1" data-name="Левый внутренний лепесток (P1)" data-kind="back" tabindex="0" role="button" aria-label="Левый внутренний лепесток P1"><path class="hit" d="M270 218Q295 192 322 214L337 269Q339 294 314 305L286 299Q263 289 260 260Z"/><path class="back-button-cap" d="M276 226Q297 207 315 222L327 267Q328 286 309 291L289 286Q274 279 271 258Z"/><path class="hardware-hi" d="M282 237Q298 222 313 231"/><text class="glyph" x="300" y="261">P1</text></g>
+<g class="control" data-control="paddle-left-2" data-name="Левый внешний лепесток (P2)" data-kind="back" tabindex="0" role="button" aria-label="Левый внешний лепесток P2"><path class="hit" d="M225 317Q247 289 274 309L287 369Q287 393 264 405L237 397Q214 386 214 358Z"/><path class="back-button-cap" d="M231 325Q249 303 267 317L277 367Q277 384 259 391L241 385Q226 377 225 354Z"/><path class="hardware-hi" d="M237 335Q252 319 266 328"/><text class="glyph" x="251" y="356">P2</text></g>
+<g class="control" data-control="paddle-right-1" data-name="Правый внутренний лепесток (P3)" data-kind="back" tabindex="0" role="button" aria-label="Правый внутренний лепесток P3"><path class="hit" d="M630 218Q605 192 578 214L563 269Q561 294 586 305L614 299Q637 289 640 260Z"/><path class="back-button-cap" d="M624 226Q603 207 585 222L573 267Q572 286 591 291L611 286Q626 279 629 258Z"/><path class="hardware-hi" d="M618 237Q602 222 587 231"/><text class="glyph" x="600" y="261">P3</text></g>
+<g class="control" data-control="paddle-right-2" data-name="Правый внешний лепесток (P4)" data-kind="back" tabindex="0" role="button" aria-label="Правый внешний лепесток P4"><path class="hit" d="M675 317Q653 289 626 309L613 369Q613 393 636 405L663 397Q686 386 686 358Z"/><path class="back-button-cap" d="M669 325Q651 303 633 317L623 367Q623 384 641 391L659 385Q674 377 675 354Z"/><path class="hardware-hi" d="M663 335Q648 319 634 328"/><text class="glyph" x="649" y="356">P4</text></g>
+<!-- screws / sensor pads -->
+<text class="label" x="450" y="500" text-anchor="middle">REAR SHELL / PADDLE INPUTS</text>
+</svg></div>
+</div>
+<div class="stage-foot"><span>КЛИКАБЕЛЬНЫЕ ЗОНЫ: <b class="key" id="controlCount">—</b></span><span>ENTER / SPACE — АКТИВАЦИЯ ЭЛЕМЕНТА</span></div>
+</main>
+<aside class="side">
+<section class="sidecard"><h3>Выбранный элемент</h3><div class="selected"><div class="selected-icon" id="selectedIcon">◎</div><div><div class="selected-label" id="selectedName">Ничего не выбрано</div><div class="selected-meta" id="selectedMeta">Нажми на элемент SVG</div></div></div><p class="help">Клик по зоне выделяет контрол и генерирует событие. USB-C показан как физический разъём и не принимает нажатия. Зоны Grip и лепестки P1–P4 доступны отдельно.</p></section>
+<section class="sidecard"><div class="event-tools"><h3 style="margin:0">Журнал событий</h3><span class="counter" id="eventCount">0 EVENTS</span><button class="clear" id="clearEvents">Очистить</button></div><div class="event-log" id="eventLog" aria-live="polite"><div class="empty">Событий пока нет.<br>Нажми любую кнопку геймпада.</div></div></section>
+<section class="sidecard"><h3>Подключение к логике страницы</h3><div class="codebox" id="listenerCode">window.addEventListener('vape:controller-input', (event) =&gt; {
+  console.log(event.detail);
+});<button class="copy" id="copyCode">COPY</button></div><p class="help">Событие всплывает от <code>window</code> и содержит ID контрола, имя, сторону, тип и время.</p></section>
+<section class="sidecard"><h3>Типы контролов</h3><div class="legend"><div class="legend-item"><span class="dot"></span>Кнопки / цифровые</div><div class="legend-item"><span class="dot touch"></span>Тачпады</div><div class="legend-item"><span class="dot analog"></span>Стики / триггеры</div><div class="legend-item"><span class="dot back"></span>Задние лепестки</div><div class="legend-item"><span class="dot grip"></span>Зоны Grip</div></div></section>
+</aside>
+</div>
+</div>
+<script>
+(() => {
+  const viewNames = {front: 'Лицевая сторона', top: 'Верхняя грань', back: 'Задняя сторона'};
+  const viewEls = [...document.querySelectorAll('.view')];
+  const tabs = [...document.querySelectorAll('.view-tab')];
+  const log = document.getElementById('eventLog');
+  const count = document.getElementById('eventCount');
+  const title = document.getElementById('viewTitle');
+  const selectedName = document.getElementById('selectedName');
+  const selectedMeta = document.getElementById('selectedMeta');
+  const selectedIcon = document.getElementById('selectedIcon');
+  let currentView = 'front';
+  let totalEvents = 0;
+  const viewControlCount = () => document.querySelector(`#view-${currentView}`).querySelectorAll('[data-control]').length;
+  const updateCount = () => document.getElementById('controlCount').textContent = viewControlCount();
+  function setView(view) {
+    currentView = view;
+    viewEls.forEach(el => el.classList.toggle('active', el.id === `view-${view}`));
+    tabs.forEach(tab => tab.setAttribute('aria-pressed', String(tab.dataset.view === view)));
+    title.textContent = viewNames[view];
+    document.querySelectorAll('.control.selected').forEach(el => el.classList.remove('selected'));
+    selectedName.textContent = 'Ничего не выбрано';
+    selectedMeta.textContent = 'Нажми на элемент SVG';
+    selectedIcon.textContent = '◎';
+    updateCount();
+  }
+  tabs.forEach(tab => tab.addEventListener('click', () => setView(tab.dataset.view)));
+  function activate(el, source = 'pointer', inputEvent = null) {
+    const control = el.dataset.control;
+    const name = el.dataset.name || control;
+    const kind = el.dataset.kind || 'digital';
+    document.querySelectorAll('.control.selected').forEach(node => node.classList.remove('selected'));
+    el.classList.add('selected');
+    selectedName.textContent = name;
+    selectedMeta.textContent = `${control.toUpperCase()} · ${kind.toUpperCase()}`;
+    selectedIcon.textContent = kind === 'touch' ? '▧' : kind === 'analog' ? '◉' : kind === 'back' ? '⌑' : kind === 'grip' ? '▤' : '●';
+    const bounds = el.getBoundingClientRect();
+    const pointer = source === 'pointer' && inputEvent ? {x: Math.max(0, Math.min(1, (inputEvent.clientX - bounds.left) / Math.max(1, bounds.width))), y: Math.max(0, Math.min(1, (inputEvent.clientY - bounds.top) / Math.max(1, bounds.height)))} : null;
+    const detail = {control, name, view: currentView, kind, action: 'activate', source, pointer, timestamp: new Date().toISOString()};
+    document.dispatchEvent(new CustomEvent('vape:controller-input', {detail, bubbles: true, composed: true}));
+    totalEvents++;
+    count.textContent = `${totalEvents} EVENTS`;
+    if (log.querySelector('.empty')) log.innerHTML = '';
+    const row = document.createElement('div'); row.className = 'event';
+    const time = document.createElement('time'); time.textContent = new Date().toLocaleTimeString('ru-RU', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+    const content = document.createElement('div');
+    const strong = document.createElement('b'); strong.textContent = name;
+    const small = document.createElement('small'); small.textContent = `${currentView.toUpperCase()} / ${control} / ${source}`;
+    content.append(strong, small); row.append(time, content); log.prepend(row);
+  }
+  document.querySelectorAll('.control').forEach(el => {
+    el.addEventListener('click', e => activate(el, 'pointer', e));
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(el, 'keyboard', e); }
+    });
+  });
+  document.getElementById('clearEvents').addEventListener('click', () => {
+    log.innerHTML = '<div class="empty">Журнал очищен.<br>Готов к новым событиям.</div>';
+    totalEvents = 0; count.textContent = '0 EVENTS';
+  });
+  document.getElementById('copyCode').addEventListener('click', async () => {
+    const code = "window.addEventListener('vape:controller-input', (event) => {\\n  console.log(event.detail);\\n});";
+    const btn = document.getElementById('copyCode');
+    try { await navigator.clipboard.writeText(code); btn.textContent = 'COPIED'; }
+    catch { btn.textContent = 'SELECT CODE'; }
+    setTimeout(() => btn.textContent = 'COPY', 1400);
+  });
+  updateCount();
+  // Public event name for integration: window.addEventListener('vape:controller-input', handler)
+})();
+</script>
+</body>
+</html>
