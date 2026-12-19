@@ -115,6 +115,7 @@ pub struct LaunchOptions {
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
     pub ds_haptics: bool,
+    pub steam_controller: bool,
 
     pub steam_haptics: bool,
     pub steam_haptic_intensity: i16,

@@ -554,7 +554,7 @@ fn build_for_adapter(
         child.env("LARP_DS_LIGHTBAR", &launch.ds_lightbar);
     }
 
- and deliberately identical
+    // Steam Controller settings are runtime-only and deliberately identical
     // for shader preparation and Play. They must not fragment the pipeline cache.
     child
         .env("LARP_STEAM_CONTROLLER", if launch.steam_controller { "1" } else { "0" })
