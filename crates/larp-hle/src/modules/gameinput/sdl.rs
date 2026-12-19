@@ -2692,6 +2692,10 @@ mod tests {
 
         fn touchpad_count(&self, _handle: Gamepad) -> c_int { 0 }
 
+        fn read_touchpad(&self, _handle: Gamepad, _index: c_int) -> Result<super::super::steam::Touch, String> {
+            Err("fake gamepad has no touchpad".into())
+        }
+
         fn steam_input(
             &self,
             _handle: Gamepad,
