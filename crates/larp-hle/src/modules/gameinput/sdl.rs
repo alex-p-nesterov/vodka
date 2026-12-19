@@ -302,14 +302,14 @@ type Export = unsafe extern "system" fn() -> isize;
 const TRITON_HAPTIC_COMMAND_REPORT_ID: u8 = 0x82;
 const TRITON_HAPTIC_COMMAND_REPORT_LEN: usize = 4;
 
-const SDL_REQUIRED_VERSION: c_int = 3_004_020;
+const SDL_MINIMUM_VERSION: c_int = 3_004_020;
 
 fn supported_sdl_version(version: c_int) -> bool {
-    version == SDL_REQUIRED_VERSION
+    version >= SDL_MINIMUM_VERSION
 }
 
-/// Steam Controller's Triton mapping is specific to SDL 3.4.20. A mismatch
-/// must disable only the extended Steam path, never the ordinary SDL backend.
+/// Steam Controller's Triton mapping requires SDL 3.4.20 or newer. Older
+/// versions disable only the extended Steam path, never the ordinary SDL backend.
 fn steam_features_enabled(version: c_int, is_steam: bool, requested: bool) -> bool {
     is_steam && requested && supported_sdl_version(version)
 }
@@ -2172,8 +2172,8 @@ mod tests {
     fn only_sdl_3_4_20_enables_the_steam_controller_extension() {
         assert!(supported_sdl_version(3_004_020));
         assert!(!supported_sdl_version(3_004_018));
-        assert!(!supported_sdl_version(3_004_022));
-        assert!(!supported_sdl_version(3_006_000));
+        assert!(supported_sdl_version(3_004_022));
+        assert!(supported_sdl_version(3_006_000));
 
         assert!(steam_features_enabled(3_004_020, true, true));
         assert!(!steam_features_enabled(3_004_018, true, true));
@@ -3207,7 +3207,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "SDL integration: requires SDL3.dll 3.4.20; run explicitly with --ignored"]
+    #[ignore = "SDL integration: requires SDL3.dll; run explicitly with --ignored"]
     fn sdl_runtime_event_watch_observes_sensor_event_without_consuming_it() {
         // Unlike the ordinary unit suite, this test must never silently pass
         // because SDL is missing or the event is disabled. Use the same
