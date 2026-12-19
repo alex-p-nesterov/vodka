@@ -2735,7 +2735,7 @@ mod tests {
             if self.steam_device.get() { (0x28DE, 0x1302) } else { (0, 0) }
         }
 
-        fn sdl_version(&self) -> c_int { SDL_REQUIRED_VERSION }
+        fn sdl_version(&self) -> c_int { SDL_MINIMUM_VERSION }
 
         fn read_raw(&self, _handle: Gamepad, _steam_left_mapper_enabled: bool) -> Raw {
             Raw { buttons: self.input_buttons.get(), axes: [0; AXES] }
