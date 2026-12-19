@@ -43,7 +43,18 @@ jobs:
         run: node --test scripts/tests/issue-logs.test.mjs
       - name: Install pnpm
         run: npm install --global pnpm@11.21.0
+      - name: Install pinned SDL 3.4.20 runtime for integration test
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'SDL3-3.4.20-win32-x64.zip'
+          $extract = Join-Path $env:RUNNER_TEMP 'SDL3-3.4.20-win32-x64'
+          Invoke-WebRequest -Uri 'https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip' -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+          $dll = Get-ChildItem -LiteralPath $extract -Filter 'SDL3.dll' -File -Recurse | Select-Object -First 1
+          if ($null -eq $dll) { throw 'SDL3.dll was not found in the pinned SDL 3.4.20 runtime archive.' }
+          "LARP_SDL_PATH=$($dll.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Test HLE input mapper independently
         run: cargo test --locked --lib -p larp-hle
+      - name: Test SDL runtime event watch against SDL 3.4.20
+        run: cargo test --locked --lib -p larp-hle sdl_runtime_event_watch_observes_sensor_event_without_consuming_it -- --ignored
       - name: Check runtime and launcher
         run: .\scripts\check.ps1
