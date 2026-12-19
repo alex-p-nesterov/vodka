@@ -50,6 +50,7 @@ pub(crate) fn f10_open() -> bool {
 }
 mod script;
 mod sdl;
+mod steam;
 mod stats;
 
 /// The documented errors.

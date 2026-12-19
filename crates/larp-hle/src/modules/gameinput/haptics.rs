@@ -297,10 +297,10 @@ unsafe fn take(group: usize, feedback: super::Feedback) {
         }
         let left = std::slice::from_raw_parts(left, FRAME);
         let right = std::slice::from_raw_parts(right, FRAME);
-        if let Some(ring) = lock().as_mut()
-            && feedback.allows()
-        {
-            ring.push(left, right);
+        if feedback.allows() {
+            if let Some(ring) = lock().as_mut() {
+                ring.push(left, right);
+            }
         }
     }
 }
