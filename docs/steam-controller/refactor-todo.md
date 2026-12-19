@@ -37,6 +37,11 @@ Implementation note: the watcher is installed only when Steam Controller support
 
 Implementation note: experimental reports still require the separate `LARP_STEAM_HAPTICS=1` opt-in. The experimental switch only chooses the report encoder; it does not enable haptics by itself. Fake-HID tests exercise the optional transport boundary; full SDL pad lifecycle/recovery coverage remains a separate outstanding item below.
 
+## Current backend test seam
+
+- The sensor setup/re-arm operations now share a narrow `SensorBackend` contract between production SDL calls and deterministic fake-backend tests. The tests verify initial enable, disable/re-enable, replacement-handle sensor setup, and unavailable/failed sensor behavior.
+- This is real coverage of the production sensor helper, but it is not yet a full fake `Thread`/`Pad` integration test. The end-to-end gamepad/HID lifecycle items below remain open until the same injected backend drives the complete pad state machine.
+
 ## P2 — Lifecycle and recovery tests
 
 - [ ] Cover SDL gamepad open/close and reconnect lifecycle with a fake SDL API, including handle ownership and close counts.

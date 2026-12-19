@@ -2363,6 +2363,85 @@ mod tests {
         assert!(haptics_handle.is_none());
     }
 
+    #[derive(Default)]
+    struct FakeSensorBackend {
+        available: std::cell::Cell<bool>,
+        enable_succeeds: std::cell::Cell<bool>,
+        calls: std::cell::RefCell<Vec<(usize, c_int, bool)>>,
+    }
+
+    impl SensorBackend for FakeSensorBackend {
+        type Handle = usize;
+
+        fn has_sensor(&self, _handle: usize, _sensor: c_int) -> bool {
+            self.available.get()
+        }
+
+        fn set_sensor_enabled(&self, handle: usize, sensor: c_int, enabled: bool) -> bool {
+            self.calls.borrow_mut().push((handle, sensor, enabled));
+            !enabled || self.enable_succeeds.get()
+        }
+    }
+
+    #[test]
+    fn fake_sdl_sensor_setup_records_enable_disable_and_reenable_calls() {
+        let backend = FakeSensorBackend {
+            available: std::cell::Cell::new(true),
+            enable_succeeds: std::cell::Cell::new(true),
+            ..FakeSensorBackend::default()
+        };
+
+        assert!(enable_requested_sensor(&backend, 7, true, SDL_SENSOR_GYRO));
+        assert_eq!(*backend.calls.borrow(), vec![(7, SDL_SENSOR_GYRO, true)]);
+
+        assert!(reenable_sensor(&backend, 7, SDL_SENSOR_GYRO, true));
+        assert_eq!(
+            *backend.calls.borrow(),
+            vec![
+                (7, SDL_SENSOR_GYRO, true),
+                (7, SDL_SENSOR_GYRO, false),
+                (7, SDL_SENSOR_GYRO, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn fake_sdl_sensor_recovery_rearms_requested_sensors_on_replacement_handle() {
+        let backend = FakeSensorBackend {
+            available: std::cell::Cell::new(true),
+            enable_succeeds: std::cell::Cell::new(true),
+            ..FakeSensorBackend::default()
+        };
+
+        // Initial Pad creation and a later full SDL gamepad reopen both use
+        // the production sensor helper, but the replacement gets a fresh handle.
+        assert!(enable_requested_sensor(&backend, 11, true, SDL_SENSOR_GYRO));
+        assert!(enable_requested_sensor(&backend, 11, true, SDL_SENSOR_ACCEL));
+        assert!(enable_requested_sensor(&backend, 12, true, SDL_SENSOR_GYRO));
+        assert!(enable_requested_sensor(&backend, 12, true, SDL_SENSOR_ACCEL));
+        assert_eq!(
+            *backend.calls.borrow(),
+            vec![
+                (11, SDL_SENSOR_GYRO, true),
+                (11, SDL_SENSOR_ACCEL, true),
+                (12, SDL_SENSOR_GYRO, true),
+                (12, SDL_SENSOR_ACCEL, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn unavailable_or_failed_fake_sensor_does_not_claim_to_be_enabled() {
+        let backend = FakeSensorBackend::default();
+        assert!(!enable_requested_sensor(&backend, 21, true, SDL_SENSOR_GYRO));
+        assert!(backend.calls.borrow().is_empty(), "unavailable sensors are not enabled");
+
+        backend.available.set(true);
+        backend.enable_succeeds.set(false);
+        assert!(!enable_requested_sensor(&backend, 21, true, SDL_SENSOR_GYRO));
+        assert_eq!(*backend.calls.borrow(), vec![(21, SDL_SENSOR_GYRO, true)]);
+    }
+
     #[test]
     fn sensor_and_touchpad_recovery_policies_survive_timestamp_regression_and_stalls() {
         let start = Instant::now();
