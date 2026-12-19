@@ -712,6 +712,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let base = root.path();
         let mut config = Config::default();
+        // Config::load resolves empty Linux paths from HOME/XDG environment variables.
+        // Explicit temporary paths keep this round-trip independent of the host runner.
+        config.paths.data_dir = base.join("data");
         config.paths.cache_dir = base.join("cache");
         assert!(edit(base, config.clone(), Action::Rename("Other".into())).is_err());
         let (config, _) = edit(base, config, Action::Create("  Éco ".into())).unwrap();
