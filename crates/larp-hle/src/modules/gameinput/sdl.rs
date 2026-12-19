@@ -2383,7 +2383,7 @@ mod tests {
         let contact = super::super::steam::Touch { down: true, x: 0.2, y: 0.8 };
         assert!(touchpad.update(Ok(contact), start).touch.down);
         assert!(touchpad.update(Err("temporary".into()), start + Duration::from_millis(50)).touch.down);
-        let reopen_at = start + TOUCHPAD_REOPEN_TIMEOUT;
+        let reopen_at = start + Duration::from_millis(50) + TOUCHPAD_REOPEN_TIMEOUT;
         assert!(touchpad.should_reopen(reopen_at));
         assert!(!touchpad.update(Err("persistent".into()), reopen_at).touch.down);
         let recovered = touchpad.update(Ok(contact), reopen_at + Duration::from_millis(1));
