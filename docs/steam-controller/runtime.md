@@ -10,11 +10,12 @@ This page describes the host runtime and the native calls made by the Steam Cont
 ## 1. Runtime contract
 
 - Platform scope: Windows x64.
-- Required runtime: **exactly SDL 3.4.20**.
+- Project-managed runtime: the SDL3 release pinned by `scripts/get-runtimes.ps1` (currently **3.4.20**).
+- Ordinary SDL gamepad input accepts other compatible SDL3 releases. Only the opt-in Steam Controller extension is gated to exactly SDL 3.4.20 because its Triton mapping depends on that runtime's behavior.
 - Required DLL: `SDL3.dll`.
 - Default location: beside the running executable.
 - Override: `LARP_SDL_PATH`, which names the directory containing the DLL.
-- Version query: `SDL_GetVersion() -> c_int`; any version other than the encoded 3.4.20 value is rejected before the gamepad service starts.
+- Version query: `SDL_GetVersion() -> c_int`; the value is used to gate the Steam-specific extension only. A different SDL3 version does not prevent the ordinary gamepad service from starting.
 
 The loader binds SDL exports dynamically. Missing required input/polling exports fail source initialization. The additional HIDAPI exports are optional: their absence disables discrete Triton output but must not prevent ordinary gamepad input from starting.
 
@@ -121,7 +122,7 @@ Before changing SDL or HIDAPI bindings:
 6. Run software tests and the complete Windows CI workflow.
 7. Direct USB and Proteus Puck each have user-reported end-to-end functional passes. Record actual actuator response and exact build/runtime details in the release record. Nereid is the Steam Machine Linux receiver and cannot currently be tested because no Steam Machine is available.
 
-Do not weaken the version gate or integrity checks as a workaround for a mismatched runtime.
+Do not add a process-wide SDL version gate. Keep the 3.4.20 check limited to the Steam-specific extension, and retain the runtime download's SHA-256 integrity checks.
 
 ## 9. Artifact-based validation record
 
