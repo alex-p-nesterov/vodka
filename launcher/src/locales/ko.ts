@@ -1,6 +1,21 @@
 // Full Korean (ko) launcher translations for VODKA.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "-10%": "-10%",
+  "0%": "0%",
+  "+10%": "+10%",
+  "+20%": "+20%",
+  "+30%": "+30%",
+  "+40%": "+40%",
+  "+60%": "+60%",
+  "+70%": "+70%",
+  "+80%": "+80%",
+  "+90%": "+90%",
+  "+100%": "+100%",
+  "A": "A",
+  "B": "B",
+  "X": "X",
+  "Y": "Y",
   "Steam Controller 2026": "Steam Controller 2026",
   "Enable the SDL3 input mapper for Valve Triton controllers. Steam Client is not required at runtime.": "Valve Triton 컨트롤러용 SDL3 입력 매퍼를 활성화합니다. 게임 실행 중 Steam 클라이언트는 필요하지 않습니다.",
   "Steam Controller Trackpad Haptics": "Steam Controller 터치패드 햅틱",
