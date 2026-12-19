@@ -472,7 +472,8 @@ impl Config {
             PREPARE_MODES.contains(&options.prepare_mode.as_str()),
             "Choose a supported shader preparation mode"
         );
- "dpad" | "analog"),
+        ensure!(
+            matches!(options.steam_left_mode.as_str(), "dpad" | "analog"),
             "Choose a supported Steam Controller left touchpad mode"
         );
         ensure!(
