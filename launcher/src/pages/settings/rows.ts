@@ -129,7 +129,7 @@ function group(label: string, contents: string): string {
 export function renderSection(section: Section, filtering: boolean): string {
   switch (section.id) {
     case 'controls':
-      return renderKeybindsTab(false) + group('Controller', fields(groups.controls![2][1])) + group('Steam Controller', fields(groups.controls![3][1]))
+      return renderKeybindsTab(false) + group('Controller', fields(groups.controls![2][1])) + group('Steam Controller 2026', fields(groups.controls![3][1]))
     case 'keybinds':
       return renderKeybindsTab()
     case 'launcher':
