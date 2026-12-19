@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { launcherScript, statements } from './launcher-source.mjs'
 import {
-  autoPadLayoutControl, dualsenseFields, friendlyDescriptions, launchFields, pathFields, percentageKeys, percentageSlider, segmentedTitleControls, sprintModeOptions,
+  autoPadLayoutControl, dualsenseFields, steamControllerFields, friendlyDescriptions, launchFields, pathFields, percentageKeys, percentageSlider, segmentedTitleControls, sprintModeOptions,
 } from '../src/controls.ts'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from '../src/i18n.ts'
 import {
@@ -100,7 +100,10 @@ const stickKeys = ['left_stick_sensitivity', 'left_stick_curve', 'right_stick_se
 
 test('Controller lists each live stick setting exactly once after DualSense', () => {
   const sections = settingsSections(definitions)
-  assert.deepEqual(sections.find(s => s.id === 'controls').keys.slice(-9), [...dualsenseFields.slice(0, 3), 'dsHaptics', 'dsLightbar', ...stickKeys])
+  const controls = sections.find(s => s.id === 'controls').keys
+  const steamStart = controls.indexOf('steamController')
+  assert.deepEqual(controls.slice(steamStart - 9, steamStart), [...dualsenseFields.slice(0, 3), 'dsHaptics', 'dsLightbar', ...stickKeys])
+  assert.deepEqual(controls.slice(steamStart), steamControllerFields)
   for (const key of stickKeys) {
     assert.equal(sections.flatMap(s => s.keys).filter(k => k === key).length, 1, key)
     assert.equal(regular.find(m => m[1] === key)[3], 'Now', key)
