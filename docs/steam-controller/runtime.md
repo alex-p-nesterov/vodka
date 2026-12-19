@@ -19,7 +19,7 @@ This page describes the host runtime and the native calls made by the Steam Cont
 
 The loader binds SDL exports dynamically. Missing required input/polling exports fail source initialization. The additional HIDAPI exports are optional: their absence disables discrete Triton output but must not prevent ordinary gamepad input from starting.
 
-The managed runtime package and its SHA-256 integrity pin are separate packaging concerns; this Steam mapper change does not replace that binary or weaken the normal integrity policy. A custom DLL supplied through `LARP_SDL_PATH` still has to satisfy the exact version gate and must be validated independently.
+The managed runtime package and its SHA-256 integrity pin are separate packaging concerns; this Steam mapper change does not replace that binary or weaken the normal integrity policy. A custom DLL supplied through `LARP_SDL_PATH` is accepted for ordinary SDL gamepad input when it provides the required SDL3 API. The Steam-specific extension remains disabled unless that DLL reports exactly 3.4.20; custom runtimes must still be validated independently.
 
 ## 2. Bound SDL API families
 
@@ -136,4 +136,4 @@ Record the provenance of the tested build when available:
 - controller/receiver, VID:PID, transport and firmware;
 - settings used and any relevant logs.
 
-Keep the distinct edge cases in todo.md: sensor loss/recovery, sustained touchpad read failure, rumble stop/mute/handoff, HIDAPI failure/retry and application shutdown. Do not change the SDL version gate or runtime integrity checks to make a local DLL load.
+Keep the distinct edge cases in todo.md: sensor loss/recovery, sustained touchpad read failure, rumble stop/mute/handoff, HIDAPI failure/retry and application shutdown. Do not add a process-wide SDL version gate. Keep the 3.4.20 check limited to the Steam-specific extension, and retain runtime integrity checks.
