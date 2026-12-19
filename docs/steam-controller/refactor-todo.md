@@ -39,8 +39,8 @@ Implementation note: experimental reports still require the separate `LARP_STEAM
 
 ## Current backend test seam
 
-- The sensor setup/re-arm operations now share a narrow `SensorBackend` contract between production SDL calls and deterministic fake-backend tests. The tests verify initial enable, disable/re-enable, replacement-handle sensor setup, and unavailable/failed sensor behavior.
-- This is real coverage of the production sensor helper, but it is not yet a full fake `Thread`/`Pad` integration test. The end-to-end gamepad/HID lifecycle items below remain open until the same injected backend drives the complete pad state machine.
+- Sensor setup/re-arm and HID output now share narrow `SensorBackend` and `HapticsBackend` contracts between production SDL calls and deterministic fake-backend tests. Coverage verifies sensor enable/disable/re-enable, replacement-handle setup, unavailable/failed sensors, HID short-write failure, output-handle close/reopen, and ordinary input independence.
+- Production `Thread::plug`, `Thread::read`, and gamepad recovery use these helpers. The fake tests exercise the exact backend helpers used by those paths, but do not yet instantiate a complete fake `Thread`/`Pad` or SDL event queue. The full end-to-end gamepad/HID lifecycle and real SDL 3.4.20 event-queue integration items below remain open.
 
 ## P2 — Lifecycle and recovery tests
 
