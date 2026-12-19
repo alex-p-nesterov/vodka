@@ -1,6 +1,21 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "-10%": "-10%",
+  "0%": "0%",
+  "+10%": "+10%",
+  "+20%": "+20%",
+  "+30%": "+30%",
+  "+40%": "+40%",
+  "+60%": "+60%",
+  "+70%": "+70%",
+  "+80%": "+80%",
+  "+90%": "+90%",
+  "+100%": "+100%",
+  "A": "A",
+  "B": "B",
+  "X": "X",
+  "Y": "Y",
   "Steam Controller 2026": "2026 Steam Controller",
   "Enable the SDL3 input mapper for Valve Triton controllers. Steam Client is not required at runtime.": "啟用 Valve Triton 控制器的 SDL3 輸入對應。執行遊戲時不需要啟動 Steam 用戶端。",
   "Steam Controller Trackpad Haptics": "Steam Controller 觸控板觸覺回饋",
